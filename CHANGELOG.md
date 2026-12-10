@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-10
+
+### Fixed
+- #240: `triangulate(channel_refine=True)` no longer depends on 1e-15 noise in the boundary coordinates. The channel size field snaps to a power-of-two lattice, uses a medial term with grid spacing `h_min/2`, then `limit_gradient(g=0.2)`. Square, 200 vertices per side, noise 1e-15, `h_max=0.1`, 20 seeds: node counts were 301 to 431, now 145 on every seed (minimum quality 0.731). Convex pentagon: 550 nodes with `channel_refine=True` against 163 with False before; both 163 now. The Chesapeake figure from the original report was not re-checked (its crop box, `h_max` and source mesh are not in the repository), so it is unverified.
+- #234: CONTRIBUTING.md, benchmarks/README.md and benchmarks/DESIGN.md say Python 3.11, the package minimum, not 3.10.
+- #226: the three `npx wrangler` lines in `.github/workflows/web.yml` pin `wrangler@4.160.1`, the version of the last successful run.
+- #225: no test named Baranja Hill remains (removed in 57d41d6); the slow suite passes.
+- #224: not nondeterministic. Two fresh runs of `scripts/bench_medial.py` agree on WNAT; the two figures in the report came from different rows of one old table. The note in `benchmarks/medial_vdt.md` is corrected and the hard-coded paths in `scripts/bench_medial_axis.py` are relative.
+- #223: not reproduced on WNAT or on 297 valid synthetic polygons (every pinch found came from a self-crossing input ring). The fixed-boundary post-pass now uses a constrained triangulation (`src/admesh/_cdt.py`), so ring segments are mesh edges by construction; node counts on WNAT are unchanged.
+
+### Added
+- A fixed-boundary ring that crosses itself now emits a `UserWarning` ("self-intersection at x=..., y=..."). It does not raise. `boundary="free"` is unchanged.
+- Optional Numba force kernel for the distmesh step (`src/admesh/_accel/distmesh_force.py`, `admesh.api.use_force_kernel("numba")`). Off by default; bit-identical to the NumPy step.
+- `benchmarks/bench_speed.py` (#244): times each compute path in a fresh process with one untimed warm-up and writes `benchmarks/results/speed.json`. WNAT, `h_max=0.5`, median of 3: NumPy 5.34 s, C++ 4.40 s (1.22x), Numba 4.98 s (1.07x). ENPAC ratios are not meaningful (run spread exceeds the gap). The unmeasured C++ speedup figures in `docs/BENCHMARK_DELIVERABLE.md` and `src/admesh/_cpp/README.md` are labelled as targets.
+
+### Parked (issues stay open)
+- #216: no allowed route reaches 2.0x on WNAT. The force step is 14.4 percent of the run, so a force-only speedup is bounded by 1.17x. The C++ step reaches 1.22x but its mesh differs from the NumPy mesh by up to 0.384 in node position (parity not met); the Numba kernel is 1.07x.
+- #218: the trigger (SDF grid stage above 30 percent of `triangulate()` time) is not met; `eval_sdf_grid` takes 0.0 percent on the default and `channel_refine=True` calls.
+- #217: the trigger (`solve_iter` above 20 percent) is met only for opt-in `channel_refine=True` on WNAT (26.5 percent); the default call takes 0.0 percent.
+
 ## [1.1.0] - 2026-11-11
 
 `quadmesh.quad_prep` is not yet on PyPI. Until QuADMESH publishes it, install QuADMESH from its repository (https://github.com/domattioli/QuADMESH) to use `smooth_for_quadrangulation`.
