@@ -7,7 +7,7 @@
 pip install -e ".[dev]"
 
 # Pinned env (reproducibility)
-# Python >=3.10, numba>=0.58, numpy>=1.24, scipy>=1.11
+# Python >=3.11, numba>=0.58, numpy>=1.24, scipy>=1.11
 ```
 
 ## Harness Architecture
