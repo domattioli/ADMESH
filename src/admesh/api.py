@@ -12,6 +12,7 @@ their inputs and outputs.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import warnings
 from dataclasses import dataclass, field
@@ -826,6 +827,47 @@ def _fixed_boundary_postpass(
     # No sliver cleanup here: it would orphan (delete) pinned ring nodes.
     p_out, t_out = fixmesh(p, t)[:2]
     return p_out, t_out
+
+
+@contextlib.contextmanager
+def use_force_kernel(kind: str):
+    """Bind the distmesh force step for the duration of a ``with`` block (#216).
+
+    ``kind`` is ``"numpy"`` (pure NumPy, no compiled step), ``"cpp"`` (the
+    optional compiled step, if it imported) or ``"numba"`` (the additive kernel
+    in :mod:`admesh._accel.distmesh_force`). The previous binding is restored on
+    exit, also when the body raises. ``admesh._stages.distmesh`` itself is not
+    edited; only its module-level hook names are rebound. Not thread-safe.
+
+    Raises ``RuntimeError`` if the requested kernel is not available.
+    """
+    from admesh._stages import distmesh as _dm
+
+    saved_flag = _dm._HAS_CPP
+    saved_step = getattr(_dm, "_cpp_distmesh_step", None)
+    if kind == "numpy":
+        _dm._HAS_CPP = False
+    elif kind == "cpp":
+        if not saved_flag:
+            raise RuntimeError("the compiled distmesh step is not available")
+    elif kind == "numba":
+        try:
+            from admesh._accel.distmesh_force import distmesh2d_step
+        except ImportError as exc:
+            raise RuntimeError(f"the Numba force kernel is not available: {exc}") from exc
+        _dm._cpp_distmesh_step = distmesh2d_step
+        _dm._HAS_CPP = True
+    else:
+        raise ValueError(f"kind must be 'numpy', 'cpp' or 'numba', got {kind!r}")
+    try:
+        yield
+    finally:
+        _dm._HAS_CPP = saved_flag
+        if saved_step is None:
+            if hasattr(_dm, "_cpp_distmesh_step"):
+                del _dm._cpp_distmesh_step
+        else:
+            _dm._cpp_distmesh_step = saved_step
 
 
 def triangulate(
