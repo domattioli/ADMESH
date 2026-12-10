@@ -1159,7 +1159,19 @@ def triangulate(
                 stacklevel=2,
             )
             _cr = False
-    if _cr:
+    # In fixed mode with boundary rings the channel field is built from the
+    # simplified rings, after ring simplification below (#240). Other cases
+    # (no rings, octree background) keep the signed-distance route.
+    _cr_defer = (
+        _cr
+        and boundary == "fixed"
+        and background != "octree"
+        and (
+            getattr(domain, "pts", None) is not None
+            or getattr(domain, "boundary_polygon", None) is not None
+        )
+    )
+    if _cr and not _cr_defer:
         from admesh._stages.mesh_size import build_h
         from admesh.size_field import limit_gradient
 
@@ -1251,6 +1263,11 @@ def triangulate(
                     UserWarning,
                     stacklevel=2,
                 )
+        if _cr_defer:
+            from admesh.channel_field import build_channel_field
+
+            fh = build_channel_field(_rings, _hmin_c, _hmax_c, g=0.2)
+            h0 = fh.h_floor
         _verts = np.vstack(_rings)
         # fixed mode keeps every input vertex: pin them all in the 1D relax
         # so it only fills the gaps between them.

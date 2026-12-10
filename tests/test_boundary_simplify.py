@@ -101,6 +101,27 @@ def test_fixed_dense_square_noise_robust():
     assert max(counts) - min(counts) <= 0.05 * min(counts)
 
 
+def test_fixed_dense_square_noise_robust_channel_refine():
+    """Same noise check with channel_refine=True (#240).
+
+    The channel size field must not change with sub-ulp noise on the ring.
+    """
+    base = _dense_square()
+    counts = []
+    for k in range(20):
+        ring = base + np.random.default_rng(k).uniform(-1e-15, 1e-15, base.shape)
+        m = admesh.triangulate(_dom(ring), h_max=0.1, seed=0, boundary="fixed",
+                               simplify=0.05, quality_gate=(0, 0),
+                               channel_refine=True)
+        q = m.nodes[m.elements]
+        area = 0.5 * np.abs((q[:, 1, 0] - q[:, 0, 0]) * (q[:, 2, 1] - q[:, 0, 1])
+                            - (q[:, 2, 0] - q[:, 0, 0]) * (q[:, 1, 1] - q[:, 0, 1]))
+        assert area.min() > 1e-10
+        assert m.quality.min() > 0.3
+        counts.append(len(m.nodes))
+    assert max(counts) - min(counts) <= 0.05 * min(counts)
+
+
 def test_default_square_equals_channel_refine_false():
     sq = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1.0]])
     a = admesh.triangulate(_dom(sq), h_max=0.2, seed=0, boundary="fixed",
