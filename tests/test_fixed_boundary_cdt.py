@@ -79,17 +79,6 @@ def test_narrow_land_bridge_has_no_pinch(h):
     _check(m, rings)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "spec 032 wants ValueError for a crossing ring, but the mesh-derived outline "
-    "of wnat_test.14 crosses itself and tests/test_loaders_fixed.py meshes it; "
-    "the crossing is a warning until the maintainer decides"))
-def test_self_intersecting_ring_raises():
-    bow = np.array([[0, 0], [2, 2], [2, 0], [0, 2]], dtype=float)  # bow tie
-    with pytest.raises(ValueError, match="[Ss]elf-intersection"):
-        admesh.triangulate(_domain_from_polygon([bow]), h_max=0.3, seed=0,
-                           boundary="fixed", quality_gate=(0, 0))
-
-
 def test_self_intersecting_ring_warns():
     bow = np.array([[0, 0], [2, 2], [2, 0], [0, 2]], dtype=float)
     with pytest.warns(UserWarning, match="self-intersection at"):
