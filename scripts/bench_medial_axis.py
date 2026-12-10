@@ -13,6 +13,8 @@ from admesh._stages.distance import eval_sdf_grid
 from admesh.loaders import load_domain_from_json
 from admesh import domains
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 
 def rect_sdf(p, hx=1.0, hy=0.05):
     """Signed distance to axis-aligned rectangle."""
@@ -112,7 +114,7 @@ def main():
     print(f"{'delta':<10} {'grid_cells':<12} {'sdf_secs':<12} {'total_secs':<12} {'ma_secs':<12} {'finite':<10}")
     print("-" * 90)
 
-    wnat_path = "/home/user/ADMESH/benchmarks/data/wnat_onur_boundary.json"
+    wnat_path = os.path.join(REPO_ROOT, "benchmarks", "data", "wnat_onur_boundary.json")
     d = load_domain_from_json(wnat_path)
     bb = d.bbox
     diag = float(np.hypot(bb[2] - bb[0], bb[3] - bb[1]))
@@ -152,7 +154,7 @@ def main():
               f"{total_secs:<12.4f} {ma_secs:<12.4f} {finite:<10}")
 
     # Write JSON
-    output_dir = "/home/user/ADMESH/output"
+    output_dir = os.path.join(REPO_ROOT, "output")
     os.makedirs(output_dir, exist_ok=True)
     output_file = os.path.join(output_dir, "T4_medial_baseline.json")
     with open(output_file, "w") as f:

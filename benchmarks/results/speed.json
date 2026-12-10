@@ -1,0 +1,302 @@
+[
+  {
+    "domain": "WNAT",
+    "path": "numpy",
+    "runs": 3,
+    "status": "ok",
+    "domain_source": "/Users/domattioli/Projects/MADMESHing/ADMESH/tests/fixtures/fort14/adcirc_examples/wnat_test.14",
+    "wall_s": [
+      5.305429375002859,
+      5.438332375000755,
+      5.343302291003056
+    ],
+    "median_s": 5.343302291003056,
+    "min_s": 5.305429375002859,
+    "max_s": 5.438332375000755,
+    "spread_s": 0.13290299999789568,
+    "substeps_s": {
+      "delaunay": 2.6026843739673495,
+      "fd": 0.8099799430128769,
+      "fh": 0.0447115369461244,
+      "force": 0.7802739679900697,
+      "other": 1.1852939211166813
+    },
+    "shares": {
+      "default": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.0
+      },
+      "channel_refine": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.26469911880822583
+      }
+    },
+    "n_nodes": 5143,
+    "n_elements": 9001,
+    "min_q": 0.004243879225954312,
+    "parity_max_abs": 0.0,
+    "call_args": {
+      "h_max": 0.5,
+      "quality_gate": [
+        0.0,
+        0.0
+      ]
+    },
+    "machine": "macOS-26.6.2-arm64-arm-64bit arm64",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "numba": "0.68.1",
+    "cpp_build_flags": "-O3 -march=native -funroll-loops",
+    "date": "2026-12-10"
+  },
+  {
+    "domain": "WNAT",
+    "path": "cpp",
+    "runs": 3,
+    "status": "ok",
+    "domain_source": "/Users/domattioli/Projects/MADMESHing/ADMESH/tests/fixtures/fort14/adcirc_examples/wnat_test.14",
+    "wall_s": [
+      4.38175683299778,
+      4.395369124998979,
+      4.430655958996795
+    ],
+    "median_s": 4.395369124998979,
+    "min_s": 4.38175683299778,
+    "max_s": 4.430655958996795,
+    "spread_s": 0.04889912599901436,
+    "substeps_s": {
+      "delaunay": 2.5143273420180776,
+      "fd": 0.8118153110262938,
+      "fh": 0.04521904902503593,
+      "force": 0.089653121009178,
+      "other": 1.1787453970100614
+    },
+    "shares": {
+      "default": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.0
+      },
+      "channel_refine": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.2585288691034189
+      }
+    },
+    "n_nodes": 5143,
+    "n_elements": 9001,
+    "min_q": 0.004243879225954312,
+    "parity_max_abs": 0.38443073217620594,
+    "call_args": {
+      "h_max": 0.5,
+      "quality_gate": [
+        0.0,
+        0.0
+      ]
+    },
+    "machine": "macOS-26.6.2-arm64-arm-64bit arm64",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "numba": "0.68.1",
+    "cpp_build_flags": "-O3 -march=native -funroll-loops",
+    "date": "2026-12-10"
+  },
+  {
+    "domain": "WNAT",
+    "path": "numba",
+    "runs": 3,
+    "status": "ok",
+    "domain_source": "/Users/domattioli/Projects/MADMESHing/ADMESH/tests/fixtures/fort14/adcirc_examples/wnat_test.14",
+    "wall_s": [
+      5.12307816700195,
+      4.983509958998184,
+      4.878584749996662
+    ],
+    "median_s": 4.983509958998184,
+    "min_s": 4.878584749996662,
+    "max_s": 5.12307816700195,
+    "spread_s": 0.24449341700528748,
+    "substeps_s": {
+      "delaunay": 3.096861872036243,
+      "fd": 0.9933404669136507,
+      "fh": 0.055972357193240896,
+      "force": 0.10447712002496701,
+      "other": 1.2543593918308034
+    },
+    "shares": {
+      "default": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.0
+      },
+      "channel_refine": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.20220596029317475
+      }
+    },
+    "n_nodes": 5143,
+    "n_elements": 9001,
+    "min_q": 0.004243879225954312,
+    "parity_max_abs": 0.0,
+    "call_args": {
+      "h_max": 0.5,
+      "quality_gate": [
+        0.0,
+        0.0
+      ]
+    },
+    "machine": "macOS-26.6.2-arm64-arm-64bit arm64",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "numba": "0.68.1",
+    "cpp_build_flags": "-O3 -march=native -funroll-loops",
+    "date": "2026-12-10"
+  },
+  {
+    "domain": "ENPAC",
+    "path": "numpy",
+    "runs": 3,
+    "status": "ok",
+    "domain_source": "/Users/domattioli/Projects/MADMESHing/ADMESH/benchmarks/data/enpac_boundary.json",
+    "wall_s": [
+      11.499766624998301,
+      10.37751712500176,
+      9.381281666996074
+    ],
+    "median_s": 10.37751712500176,
+    "min_s": 9.381281666996074,
+    "max_s": 11.499766624998301,
+    "spread_s": 2.1184849580022274,
+    "substeps_s": {
+      "delaunay": 0.47478145901550306,
+      "fd": 0.396313919001841,
+      "fh": 0.003959998000937048,
+      "force": 0.07097920900559984,
+      "other": 9.656696921978437
+    },
+    "shares": {
+      "default": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.0
+      },
+      "channel_refine": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.059499065091565814
+      }
+    },
+    "n_nodes": 11110,
+    "n_elements": 11799,
+    "min_q": 0.0007347311495998511,
+    "parity_max_abs": 0.0,
+    "call_args": {
+      "h_max": 1.0,
+      "quality_gate": [
+        0.0,
+        0.0
+      ]
+    },
+    "machine": "macOS-26.6.2-arm64-arm-64bit arm64",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "numba": "0.68.1",
+    "cpp_build_flags": "-O3 -march=native -funroll-loops",
+    "date": "2026-12-10"
+  },
+  {
+    "domain": "ENPAC",
+    "path": "cpp",
+    "runs": 3,
+    "status": "ok",
+    "domain_source": "/Users/domattioli/Projects/MADMESHing/ADMESH/benchmarks/data/enpac_boundary.json",
+    "wall_s": [
+      13.33973624999635,
+      13.905905958003132,
+      10.772996707994025
+    ],
+    "median_s": 13.33973624999635,
+    "min_s": 10.772996707994025,
+    "max_s": 13.905905958003132,
+    "spread_s": 3.1329092500091065,
+    "substeps_s": {
+      "delaunay": 0.53006712700153,
+      "fd": 0.43762758099182975,
+      "fh": 0.004295334001653828,
+      "force": 0.007632958018803038,
+      "other": 8.574185669989674
+    },
+    "shares": {
+      "default": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.0
+      },
+      "channel_refine": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.0501448616181685
+      }
+    },
+    "n_nodes": 11110,
+    "n_elements": 11799,
+    "min_q": 0.0007347311495998511,
+    "parity_max_abs": 0.0,
+    "call_args": {
+      "h_max": 1.0,
+      "quality_gate": [
+        0.0,
+        0.0
+      ]
+    },
+    "machine": "macOS-26.6.2-arm64-arm-64bit arm64",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "numba": "0.68.1",
+    "cpp_build_flags": "-O3 -march=native -funroll-loops",
+    "date": "2026-12-10"
+  },
+  {
+    "domain": "ENPAC",
+    "path": "numba",
+    "runs": 3,
+    "status": "ok",
+    "domain_source": "/Users/domattioli/Projects/MADMESHing/ADMESH/benchmarks/data/enpac_boundary.json",
+    "wall_s": [
+      18.729054249997716,
+      10.767486750002718,
+      10.14348500000051
+    ],
+    "median_s": 10.767486750002718,
+    "min_s": 10.14348500000051,
+    "max_s": 18.729054249997716,
+    "spread_s": 8.585569249997206,
+    "substeps_s": {
+      "delaunay": 0.4293011230038246,
+      "fd": 0.41714395697636064,
+      "fh": 0.0036430419859243557,
+      "force": 0.006584998009202536,
+      "other": 9.323991795921756
+    },
+    "shares": {
+      "default": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.0
+      },
+      "channel_refine": {
+        "sdf_grid": 0.0,
+        "solve_iter": 0.06021794108946389
+      }
+    },
+    "n_nodes": 11110,
+    "n_elements": 11799,
+    "min_q": 0.0007347311495998511,
+    "parity_max_abs": 0.0,
+    "call_args": {
+      "h_max": 1.0,
+      "quality_gate": [
+        0.0,
+        0.0
+      ]
+    },
+    "machine": "macOS-26.6.2-arm64-arm-64bit arm64",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "numba": "0.68.1",
+    "cpp_build_flags": "-O3 -march=native -funroll-loops",
+    "date": "2026-12-10"
+  }
+]

@@ -1,30 +1,169 @@
-........................................................................ [ 19%]
-........................................................................ [ 39%]
-........................................................ssss............ [ 58%]
-s......................................................................s [ 78%]
-ss...................................................................... [ 97%]
-.....ss.                                                                 [100%]
+........................................................................ [ 11%]
+........................................................................ [ 23%]
+........................................................................ [ 35%]
+........................................................................ [ 47%]
+....................ssss............s................................... [ 59%]
+........................................................................ [ 71%]
+........................................................................ [ 83%]
+........................................x.........................sss... [ 95%]
+............................                                             [100%]
+=============================== warnings summary ===============================
+tests/test_api_triangulate.py::test_triangulate_mvp_domain[unit_square]
+tests/test_api_triangulate.py::test_triangulate_mvp_domain[l_shape]
+tests/test_api_triangulate.py::test_triangulate_mvp_domain[unit_disk]
+tests/test_api_triangulate.py::test_triangulate_mvp_domain[annulus]
+tests/test_api_triangulate.py::test_triangulate_mvp_domain[notched_rectangle]
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate.py:26: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh = admesh.triangulate(domain, seed=0, **MVP_TRIANGULATE_CONFIG[name])
+
+tests/test_api_triangulate.py::test_triangulate_quality_gate_failure_raises
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate.py:48: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    admesh.triangulate(
+
+tests/test_api_triangulate.py::test_triangulate_h_min_h_max_enforced
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate.py:67: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh = admesh.triangulate(domain, h_min=h_min, h_max=h_max, max_iter=300, seed=0)
+
+tests/test_api_triangulate.py::test_triangulate_boundary_pts_seeds_notch_walls
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate.py:116: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh_without = admesh.triangulate(domain_no_pts, h_max=0.12, max_iter=300, seed=0)
+
+tests/test_api_triangulate.py::test_triangulate_remesh_from_fort14_fixture
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate.py:159: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    new_mesh = admesh.triangulate(
+
+tests/test_api_triangulate.py::test_triangulate_remesh_from_fort14_fixture
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate.py:159: UserWarning: triangulate: Domain.bc_segments reference node ids outside the generated mesh (max id 9933, n_nodes 101); deriving boundaries from the triangulation instead.
+    new_mesh = admesh.triangulate(
+
+tests/test_api_triangulate.py::test_on_iter_reports_progress
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate.py:208: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh_with = admesh.triangulate(
+
+tests/test_api_triangulate.py::test_on_iter_reports_progress
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate.py:213: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh_without = admesh.triangulate(
+
+tests/test_api_triangulate_user_contribs.py::test_user_contribs_refines_targeted_region
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate_user_contribs.py:71: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    base = admesh.triangulate(
+
+tests/test_api_triangulate_user_contribs.py::test_user_contribs_refines_targeted_region
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_api_triangulate_user_contribs.py:74: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    refined = admesh.triangulate(
+
+tests/test_batch.py::test_parallel_matches_sequential
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_batch.py:53: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    expected = [admesh.triangulate(d, **_KW) for d in _domains()]
+
+tests/test_batch.py::test_n_jobs_one_runs_in_process_and_accepts_lambdas
+  /Users/domattioli/Projects/MADMESHing/ADMESH/src/admesh/batch.py:106: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    return [triangulate(domain, **kwargs) for domain in domains_list]
+
+tests/test_batch.py::test_n_jobs_one_runs_in_process_and_accepts_lambdas
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_batch.py:73: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    _assert_same_mesh(mesh, admesh.triangulate(dom, **_KW))
+
+tests/test_boundary_relax.py::test_fixed_mode_boundary_nodes_are_exactly_ring_nodes
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_boundary_relax.py:152: UserWarning: triangulate(boundary='fixed'): input boundary has edges down to 0.0307, much shorter than h=0.15; pinned close vertices make slivers. Pass simplify=<tolerance> to thin them.
+    m = admesh.triangulate(dom, h_max=0.15, size_field=_graded, seed=0,
+
+tests/test_distmesh.py::test_triangulate_api_initial_points
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_distmesh.py:123: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    m0 = admesh.triangulate(dom_api, h_max=0.2, seed=0, max_iter=100, quality_gate=(0.0, 0.0))
+
+tests/test_distmesh.py::test_triangulate_api_initial_points
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_distmesh.py:125: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    m1 = admesh.triangulate(
+
+tests/test_fort14_roundtrip.py::test_fort14_roundtrip_via_buffer[unit_square]
+tests/test_fort14_roundtrip.py::test_fort14_roundtrip_via_buffer[l_shape]
+tests/test_fort14_roundtrip.py::test_fort14_roundtrip_via_buffer[unit_disk]
+tests/test_fort14_roundtrip.py::test_fort14_roundtrip_via_buffer[annulus]
+tests/test_fort14_roundtrip.py::test_fort14_roundtrip_via_buffer[notched_rectangle]
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_fort14_roundtrip.py:22: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh = admesh.triangulate(domain, seed=0, **MVP_TRIANGULATE_CONFIG[name])
+
+tests/test_fort14_roundtrip.py::test_fort14_roundtrip_via_path
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_fort14_roundtrip.py:43: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh = admesh.triangulate(domain, h_max=0.12, max_iter=200, seed=0)
+
+tests/test_issue_11_ring_sorting.py::TestRingSortingByArea::test_mvp_domains_no_regression
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_issue_11_ring_sorting.py:106: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh = admesh.triangulate(domain, h_min=0.05, h_max=1.0, quality_gate=(0.0, 0.0))
+
+tests/test_issue_11_ring_sorting.py::TestRingSortingByArea::test_mvp_domains_no_regression
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_issue_11_ring_sorting.py:106: UserWarning: triangulate(boundary='fixed'): input boundary has edges down to 0.1, much shorter than h=1; pinned close vertices make slivers. Pass simplify=<tolerance> to thin them.
+    mesh = admesh.triangulate(domain, h_min=0.05, h_max=1.0, quality_gate=(0.0, 0.0))
+
+tests/test_issue_11_ring_sorting.py::TestWnatRoundTrip::test_wnat_triangulate_non_empty
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_issue_11_ring_sorting.py:177: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh = admesh.triangulate(
+
+tests/test_issue_11_ring_sorting.py::TestWnatRoundTrip::test_wnat_triangulate_non_empty
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_issue_11_ring_sorting.py:177: UserWarning: triangulate: Domain.bc_segments reference node ids outside the generated mesh (max id 9933, n_nodes 101); deriving boundaries from the triangulation instead.
+    mesh = admesh.triangulate(
+
+tests/test_loaders_fixed.py::test_fort14_without_land_segment_derives_rings_from_mesh
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_loaders_fixed.py:129: UserWarning: triangulate(boundary='fixed'): input boundary has edges down to 0.0934, much shorter than h=3.15; pinned close vertices make slivers. Pass simplify=<tolerance> to thin them.
+    m = admesh.triangulate(dom, h_max=h, quality_gate=(0.0, 0.0), boundary="fixed", channel_refine=False)
+
+tests/test_loaders_fixed.py::test_fort14_without_land_segment_derives_rings_from_mesh
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_loaders_fixed.py:129: UserWarning: triangulate(boundary='fixed'): the boundary rings cross themselves (self-intersection at x=-64.1803, y=44.5311); a watertight boundary is not guaranteed. Fix the outline.
+    m = admesh.triangulate(dom, h_max=h, quality_gate=(0.0, 0.0), boundary="fixed", channel_refine=False)
+
+tests/test_octree.py::TestTriangulateBackgroundOctree::test_triangulate_background_octree_valid
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_octree.py:426: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh = triangulate(
+
+tests/test_octree.py::TestTriangulateBackgroundOctree::test_triangulate_background_uniform_unchanged
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_octree.py:473: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh1 = triangulate(
+
+tests/test_octree.py::TestTriangulateBackgroundOctree::test_triangulate_background_uniform_unchanged
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_octree.py:482: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh2 = triangulate(
+
+tests/test_octree.py::TestTriangulateBackgroundOctree::test_triangulate_background_octree_vs_uniform
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_octree.py:504: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh_uniform = triangulate(
+
+tests/test_octree.py::TestTriangulateBackgroundOctree::test_triangulate_background_octree_vs_uniform
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_octree.py:513: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh_octree = triangulate(
+
+tests/test_registry.py::test_load_domain_from_registry
+tests/test_registry.py::test_metadata_keys
+tests/test_registry.py::test_mesh_id_deprecation
+tests/test_registry.py::test_list_available_domains
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_registry.py:27: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    mesh = admesh.triangulate(domain, h_max=0.4, max_iter=50, seed=0)
+
+tests/test_triangulate_wiring.py::test_triangulate_calls_build_h
+  /Users/domattioli/Projects/MADMESHing/ADMESH/tests/test_triangulate_wiring.py:80: UserWarning: triangulate(boundary='fixed'): domain has no boundary ring (no 'pts' or 'boundary_polygon'); falling back to free boundary behaviour.
+    admesh.triangulate(_unit_square_domain(), h_max=0.2)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
 ============================= slowest 10 durations =============================
-3.84s call     tests/test_default_size_field.py::TestTier2WNAT::test_tier2_wnat_bbox_coverage
-3.73s call     tests/test_issue_11_ring_sorting.py::TestWnatRoundTrip::test_wnat_triangulate_non_empty
-3.61s call     tests/test_default_size_field.py::TestTier2WNAT::test_tier2_wnat_release_gate
-1.93s call     tests/test_default_size_field.py::TestTier1WettingAndDrying::test_tier1_wetting_and_drying_round_trip
-1.20s call     tests/test_distmesh_admesh.py::test_distmesh2d_admesh_annulus_has_two_rings
-0.93s call     tests/test_backward_compat_full_suite.py::test_collected_tests_at_or_above_baseline
-0.67s call     tests/test_api_triangulate.py::test_triangulate_boundary_pts_seeds_notch_walls
-0.67s call     tests/test_quad_prep.py::test_connectivity_preserved[annulus-_annulus_rings-0.3]
-0.65s call     tests/test_quad_prep.py::test_right_iso_quality_lift[annulus-_annulus_rings-0.3]
-0.65s call     tests/test_quad_prep.py::test_boundary_fidelity[annulus-_annulus_rings-0.3]
+13.44s call     tests/test_octree.py::TestTriangulateBackgroundOctree::test_triangulate_background_octree_valid
+10.72s call     tests/test_octree.py::TestTriangulateBackgroundOctree::test_triangulate_background_octree_vs_uniform
+2.12s call     tests/test_bench_speed.py::test_unavailable_path_is_recorded_not_dropped
+1.97s call     tests/test_medial_vdt.py::test_triangulate_grid_and_octree_smoke[octree]
+1.59s call     tests/test_batch.py::test_order_is_preserved
+1.33s call     tests/test_bench_speed.py::test_record_has_data_model_fields
+1.11s call     tests/test_api_triangulate.py::test_triangulate_remesh_from_fort14_fixture
+1.08s call     tests/test_backward_compat_full_suite.py::test_collected_tests_at_or_above_baseline
+1.05s call     tests/test_boundary_simplify.py::test_fixed_dense_square_noise_robust_channel_refine
+0.87s call     tests/test_batch.py::test_parallel_matches_sequential
 =========================== short test summary info ============================
-SKIPPED [1] tests/test_fort14_chilmesh_smoke.py:22: could not import 'chilmesh': No module named 'chilmesh'
+SKIPPED [1] tests/test_fort14_chilmesh_smoke.py:33: could not import 'chilmesh': No module named 'chilmesh'
 SKIPPED [1] tests/test_matlab_port.py:296: MATLAB fixture not available: collinear_sliver.npz
 SKIPPED [1] tests/test_matlab_port.py:296: MATLAB fixture not available: collinear_sliver_constrained.npz
 SKIPPED [1] tests/test_matlab_port.py:309: MATLAB fixture not available: project_back/unit_disk.npz
 SKIPPED [1] tests/test_matlab_port.py:320: MATLAB fixture not available: initial_points/unit_square_coarse.npz
 SKIPPED [1] tests/test_matlab_port.py:552: MATLAB fixture not available: boundary/enforce_bc_simple.npz
-SKIPPED [1] tests/test_registry.py:20: admesh-domains is installed; skipping import error test
-SKIPPED [1] tests/test_registry.py:30: admesh-domains is installed; skipping import error test
-SKIPPED [1] tests/test_registry.py:40: admesh-domains is installed; skipping import error test
-SKIPPED [1] tests/test_viz.py:27: could not import 'matplotlib': No module named 'matplotlib'
-SKIPPED [1] tests/test_viz.py:40: could not import 'matplotlib': No module named 'matplotlib'
-358 passed, 11 skipped in 27.98s
+SKIPPED [1] tests/test_viz.py:27: could not import 'chilmesh': No module named 'chilmesh'
+SKIPPED [1] tests/test_viz.py:41: could not import 'chilmesh': No module named 'chilmesh'
+SKIPPED [1] tests/test_viz.py:52: could not import 'chilmesh': No module named 'chilmesh'
+XFAIL tests/test_triangulate_wiring.py::test_triangulate_calls_build_h - spec 025 Step 3 deferred by design (#65 closed unwired): production stack lowers convex-domain min_q below the advisory quality_gate default (Article V.5, #140)
+595 passed, 9 skipped, 18 deselected, 1 xfailed, 42 warnings in 49.02s

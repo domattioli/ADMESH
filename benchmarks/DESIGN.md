@@ -9,7 +9,7 @@ End-to-end + per-stage performance instrumentation for 13-stage ADMESH pipeline.
 ## SETUP
 
 **Prerequisites:**
-- Python ≥3.10
+- Python ≥3.11
 - `pip install -e ".[dev]"` (installs numba>=0.58, numpy>=1.24, scipy>=1.11)
 - Numba JIT disabled/enabled per run; env var `NUMBA_DISABLE_JIT=0` default
 
