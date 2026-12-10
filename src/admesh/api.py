@@ -772,12 +772,16 @@ def _fixed_boundary_postpass(
     fh: "Callable[[np.ndarray], np.ndarray] | None",
     h0: float,
     h_area: float | None = None,
+    rings: "list[np.ndarray] | None" = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """API-layer cleanup for ``boundary="fixed"`` (not a MATLAB port).
 
     Removes free nodes with ``|fd| < 0.1 h0`` that lie within ``0.5 h`` of a
-    fixed ring node, re-triangulates (Delaunay, centroid inside the domain)
+    fixed ring node, re-triangulates (Delaunay, then every ring segment is
+    forced in as an edge and regions are classified inside or outside, #223)
     and reuses the solver cleanup (``_boundary_cleanup`` + ``fixmesh``).
+    Without ``rings``, or when a ring segment cannot be recovered, the
+    triangles are kept by a centroid test instead.
     Ring nodes are never moved or removed here.
     """
     from scipy.spatial import Delaunay, cKDTree
@@ -806,8 +810,19 @@ def _fixed_boundary_postpass(
     _ha = float(h0 if h_area is None else h_area)  # caller scale, not refined h0
     t_all = t_all[ar > 1e-12 * _ha * _ha]  # zero-area slivers on collinear ring runs
     t_all = _split_collinear(p, t_all)
-    cen = p[t_all].mean(axis=1)
-    t = np.sort(t_all[np.asarray(sdf(cen)) < 0.0], axis=1).astype(np.int64)
+    t = None
+    if rings is not None:
+        from admesh._cdt import constrained_triangles, inside_triangles, ring_segments
+
+        try:
+            segs = ring_segments(p, rings)
+            t_c = constrained_triangles(p, t_all, segs)
+            t = np.sort(inside_triangles(p, t_c, segs, sdf), axis=1).astype(np.int64)
+        except ValueError:
+            t = None  # fall back to the centroid test below
+    if t is None:
+        cen = p[t_all].mean(axis=1)
+        t = np.sort(t_all[np.asarray(sdf(cen)) < 0.0], axis=1).astype(np.int64)
     # No sliver cleanup here: it would orphan (delete) pinned ring nodes.
     p_out, t_out = fixmesh(p, t)[:2]
     return p_out, t_out
@@ -1263,6 +1278,13 @@ def triangulate(
                     UserWarning,
                     stacklevel=2,
                 )
+        # The fixed-boundary guarantees need rings that do not cross: a
+        # self-intersecting outline has no consistent inside (#223). Rings
+        # that only touch at a vertex are accepted. The crossing is reported
+        # after meshing (see below).
+        from admesh._cdt import first_ring_crossing
+
+        _crossing = first_ring_crossing(_rings)
         if _cr_defer:
             from admesh.channel_field import build_channel_field
 
@@ -1310,8 +1332,19 @@ def triangulate(
 
     if ring_nodes is not None:
         nodes, elements = _fixed_boundary_postpass(
-            nodes, elements, ring_nodes, _sdf, fh, h0, _h_area
+            nodes, elements, ring_nodes, _sdf, fh, h0, _h_area, rings=_rings
         )
+        if _crossing is not None:
+            # Not an error: the mesh-derived outline of tests/fixtures/fort14/
+            # adcirc_examples/wnat_test.14 crosses itself and is meshed today.
+            warnings.warn(
+                "triangulate(boundary='fixed'): the boundary rings cross "
+                f"themselves (self-intersection at x={_crossing[0]:.6g}, "
+                f"y={_crossing[1]:.6g}); a watertight boundary is not "
+                "guaranteed. Fix the outline.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     min_q, mean_q, q_per = mesh_quality(nodes, elements)
     gate_min, gate_mean = quality_gate
