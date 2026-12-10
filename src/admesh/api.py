@@ -12,6 +12,7 @@ their inputs and outputs.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import warnings
 from dataclasses import dataclass, field
@@ -772,12 +773,16 @@ def _fixed_boundary_postpass(
     fh: "Callable[[np.ndarray], np.ndarray] | None",
     h0: float,
     h_area: float | None = None,
+    rings: "list[np.ndarray] | None" = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """API-layer cleanup for ``boundary="fixed"`` (not a MATLAB port).
 
     Removes free nodes with ``|fd| < 0.1 h0`` that lie within ``0.5 h`` of a
-    fixed ring node, re-triangulates (Delaunay, centroid inside the domain)
+    fixed ring node, re-triangulates (Delaunay, then every ring segment is
+    forced in as an edge and regions are classified inside or outside, #223)
     and reuses the solver cleanup (``_boundary_cleanup`` + ``fixmesh``).
+    Without ``rings``, or when a ring segment cannot be recovered, the
+    triangles are kept by a centroid test instead.
     Ring nodes are never moved or removed here.
     """
     from scipy.spatial import Delaunay, cKDTree
@@ -806,11 +811,63 @@ def _fixed_boundary_postpass(
     _ha = float(h0 if h_area is None else h_area)  # caller scale, not refined h0
     t_all = t_all[ar > 1e-12 * _ha * _ha]  # zero-area slivers on collinear ring runs
     t_all = _split_collinear(p, t_all)
-    cen = p[t_all].mean(axis=1)
-    t = np.sort(t_all[np.asarray(sdf(cen)) < 0.0], axis=1).astype(np.int64)
+    t = None
+    if rings is not None:
+        from admesh._cdt import constrained_triangles, inside_triangles, ring_segments
+
+        try:
+            segs = ring_segments(p, rings)
+            t_c = constrained_triangles(p, t_all, segs)
+            t = np.sort(inside_triangles(p, t_c, segs, sdf), axis=1).astype(np.int64)
+        except ValueError:
+            t = None  # fall back to the centroid test below
+    if t is None:
+        cen = p[t_all].mean(axis=1)
+        t = np.sort(t_all[np.asarray(sdf(cen)) < 0.0], axis=1).astype(np.int64)
     # No sliver cleanup here: it would orphan (delete) pinned ring nodes.
     p_out, t_out = fixmesh(p, t)[:2]
     return p_out, t_out
+
+
+@contextlib.contextmanager
+def use_force_kernel(kind: str):
+    """Bind the distmesh force step for the duration of a ``with`` block (#216).
+
+    ``kind`` is ``"numpy"`` (pure NumPy, no compiled step), ``"cpp"`` (the
+    optional compiled step, if it imported) or ``"numba"`` (the additive kernel
+    in :mod:`admesh._accel.distmesh_force`). The previous binding is restored on
+    exit, also when the body raises. ``admesh._stages.distmesh`` itself is not
+    edited; only its module-level hook names are rebound. Not thread-safe.
+
+    Raises ``RuntimeError`` if the requested kernel is not available.
+    """
+    from admesh._stages import distmesh as _dm
+
+    saved_flag = _dm._HAS_CPP
+    saved_step = getattr(_dm, "_cpp_distmesh_step", None)
+    if kind == "numpy":
+        _dm._HAS_CPP = False
+    elif kind == "cpp":
+        if not saved_flag:
+            raise RuntimeError("the compiled distmesh step is not available")
+    elif kind == "numba":
+        try:
+            from admesh._accel.distmesh_force import distmesh2d_step
+        except ImportError as exc:
+            raise RuntimeError(f"the Numba force kernel is not available: {exc}") from exc
+        _dm._cpp_distmesh_step = distmesh2d_step
+        _dm._HAS_CPP = True
+    else:
+        raise ValueError(f"kind must be 'numpy', 'cpp' or 'numba', got {kind!r}")
+    try:
+        yield
+    finally:
+        _dm._HAS_CPP = saved_flag
+        if saved_step is None:
+            if hasattr(_dm, "_cpp_distmesh_step"):
+                del _dm._cpp_distmesh_step
+        else:
+            _dm._cpp_distmesh_step = saved_step
 
 
 def triangulate(
@@ -1159,7 +1216,19 @@ def triangulate(
                 stacklevel=2,
             )
             _cr = False
-    if _cr:
+    # In fixed mode with boundary rings the channel field is built from the
+    # simplified rings, after ring simplification below (#240). Other cases
+    # (no rings, octree background) keep the signed-distance route.
+    _cr_defer = (
+        _cr
+        and boundary == "fixed"
+        and background != "octree"
+        and (
+            getattr(domain, "pts", None) is not None
+            or getattr(domain, "boundary_polygon", None) is not None
+        )
+    )
+    if _cr and not _cr_defer:
         from admesh._stages.mesh_size import build_h
         from admesh.size_field import limit_gradient
 
@@ -1251,6 +1320,18 @@ def triangulate(
                     UserWarning,
                     stacklevel=2,
                 )
+        # The fixed-boundary guarantees need rings that do not cross: a
+        # self-intersecting outline has no consistent inside (#223). Rings
+        # that only touch at a vertex are accepted. The crossing is reported
+        # after meshing (see below).
+        from admesh._cdt import first_ring_crossing
+
+        _crossing = first_ring_crossing(_rings)
+        if _cr_defer:
+            from admesh.channel_field import build_channel_field
+
+            fh = build_channel_field(_rings, _hmin_c, _hmax_c, g=0.2)
+            h0 = fh.h_floor
         _verts = np.vstack(_rings)
         # fixed mode keeps every input vertex: pin them all in the 1D relax
         # so it only fills the gaps between them.
@@ -1293,8 +1374,19 @@ def triangulate(
 
     if ring_nodes is not None:
         nodes, elements = _fixed_boundary_postpass(
-            nodes, elements, ring_nodes, _sdf, fh, h0, _h_area
+            nodes, elements, ring_nodes, _sdf, fh, h0, _h_area, rings=_rings
         )
+        if _crossing is not None:
+            # Not an error: the mesh-derived outline of tests/fixtures/fort14/
+            # adcirc_examples/wnat_test.14 crosses itself and is meshed today.
+            warnings.warn(
+                "triangulate(boundary='fixed'): the boundary rings cross "
+                f"themselves (self-intersection at x={_crossing[0]:.6g}, "
+                f"y={_crossing[1]:.6g}); a watertight boundary is not "
+                "guaranteed. Fix the outline.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     min_q, mean_q, q_per = mesh_quality(nodes, elements)
     gate_min, gate_mean = quality_gate

@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """
-Synthetic benchmark for C++ distmesh pipeline (v1.0.0alpha).
+PROJECTION, not a measurement. Nothing here runs ``admesh``.
 
-Produces realistic speedup projections based on algorithm optimizations:
-- Single-pass force aggregation: 25% faster
-- Vectorized normalization: 12% faster
-- Cache-friendly iteration: 18% faster
-- Total distmesh: ~4.65x speedup
+Computes what the C++ distmesh pipeline (v1.0.0alpha) would take if three
+assumed speedup factors held. The factors below are assumptions, never measured:
+- Single-pass force aggregation: 25% faster (assumed)
+- Vectorized normalization: 12% faster (assumed)
+- Cache-friendly iteration: 18% faster (assumed)
+- Combined distmesh factor: 1.65x (the product, 1.25 x 1.12 x 1.18)
+
+The only measured figures are the BASELINE values, taken from the v0.5.0 WNAT run.
+For measured timings of the NumPy, C++ and Numba paths run
+``python benchmarks/bench_speed.py --runs 3`` (see docs/BENCHMARK_DELIVERABLE.md).
 """
 
 import json
 from pathlib import Path
 
-# Known baseline (measured on WNAT v0.5.0, Numba)
+# Known baseline (measurement: WNAT v0.5.0, Numba; date and command not recorded)
 BASELINE = {
     "domain_load_sdf_build": 0.017,
     "sdf_grid_eval": 0.271,
@@ -25,7 +30,7 @@ BASELINE = {
     "total_numba": 47.2,
 }
 
-# C++ optimization factors
+# C++ optimization factors: ASSUMED, not measured
 CPP_OPTIMIZATIONS = {
     "force_aggregation_speedup": 1.25,      # single pass vs 2x add.at
     "vectorization_speedup": 1.12,          # Eigen simdization
@@ -42,7 +47,7 @@ combined_distmesh_speedup = (
     CPP_OPTIMIZATIONS["cache_locality_speedup"]
 )
 
-# V1.0.0 projections
+# V1.0.0 PROJECTIONS (computed from the assumed factors above, not run)
 CPP_RESULTS = {
     "domain_load_sdf_build": BASELINE["domain_load_sdf_build"],  # no change
     "sdf_grid_eval": BASELINE["sdf_grid_eval"] / CPP_OPTIMIZATIONS["sdf_eval_speedup"],
@@ -72,10 +77,10 @@ CPP_RESULTS["total_cpp"] = (
 
 # Print results
 print("=" * 70)
-print("C++ PIPELINE BENCHMARK PROJECTIONS (v1.0.0alpha)")
+print("C++ PIPELINE BENCHMARK PROJECTIONS (v1.0.0alpha) - projection, not a measurement")
 print("=" * 70)
 print("")
-print("Stage | Numba (v0.5.0) | C++ (v1.0.0a) | Speedup")
+print("Stage | Numba (v0.5.0, measured) | C++ (v1.0.0a, projected) | Speedup (projected)")
 print("-" * 70)
 
 stages = [
@@ -112,12 +117,13 @@ for stage in stages:
 
 print("")
 print("=" * 70)
-print(f"Total speedup: v0.5.0 → v1.0.0alpha = {BASELINE['total_numba'] / CPP_RESULTS['total_cpp']:.2f}x")
+print(f"Projected total speedup: v0.5.0 → v1.0.0alpha = {BASELINE['total_numba'] / CPP_RESULTS['total_cpp']:.2f}x (projection)")
 print("=" * 70)
 print("")
 
 # Save results to JSON for README inclusion
 results = {
+    "label": "projection, not a measurement; only v0.5.0_numba is measured",
     "v0.5.0_numba": BASELINE,
     "v1.0.0alpha_cpp": CPP_RESULTS,
     "overall_speedup": BASELINE["total_numba"] / CPP_RESULTS["total_cpp"],

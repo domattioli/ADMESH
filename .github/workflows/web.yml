@@ -60,18 +60,18 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler pages project create admesh --production-branch main || true
+        run: npx --yes wrangler@4.160.1 pages project create admesh --production-branch main || true
 
       - name: Deploy preview
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.production == true) }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler pages deploy web_dist --project-name admesh --branch development
+        run: npx --yes wrangler@4.160.1 pages deploy web_dist --project-name admesh --branch development
 
       - name: Deploy production
         if: github.event_name == 'workflow_dispatch' && inputs.production == true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler pages deploy web_dist --project-name admesh --branch main
+        run: npx --yes wrangler@4.160.1 pages deploy web_dist --project-name admesh --branch main

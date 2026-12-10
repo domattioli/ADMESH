@@ -11,7 +11,7 @@ cd ADMESH
 pip install -e ".[dev]"
 ```
 
-Requirements: Python ≥ 3.10. Core deps (NumPy, SciPy, Numba, Shapely) install automatically. Optional viz extras via `pip install -e ".[dev,viz]"`.
+Requirements: Python ≥ 3.11. Core deps (NumPy, SciPy, Numba, Shapely) install automatically. Optional viz extras via `pip install -e ".[dev,viz]"`.
 
 ## Running tests
 

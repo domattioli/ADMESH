@@ -90,9 +90,9 @@ fi
 init_version=""
 if [[ -n "$init_file" ]]; then
     init_version=$(
-        grep -E '^__version__\s*=' "$init_file" \
+        grep -E '^__version__[[:space:]]*=' "$init_file" \
             | head -1 \
-            | sed -E 's/^__version__\s*=\s*"([^"]+)".*/\1/'
+            | sed -E 's/^__version__[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/'
     )
 fi
 if [[ -z "$init_version" ]]; then

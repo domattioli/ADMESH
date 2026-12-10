@@ -1,6 +1,12 @@
-# ADMESH v1.0.0alpha C++ distmesh runs WNAT in 12.7 s, 99x faster than v0.2.1
+# ADMESH benchmark record: C++ distmesh step, WNAT timings, and what is measured
 
-The C++ distmesh2d solver cuts WNAT meshing from 47.2 s (v0.5.0, Numba) to 12.7 s (v1.0.0alpha), a 3.7x speedup. A Bayesian experiment is ready to run; it finds the best `h_min`, `h_max`, and `g` for WNAT. Status: complete, ready for execution.
+Every speed figure in this file is labelled **measurement** (date and command given), **projection** (computed from assumed factors, not run), or **target** (a goal, not a result).
+
+Current measurement (2026-12-10, `python benchmarks/bench_speed.py --runs 3 --shares`, Apple Silicon, Python 3.12.13, WNAT `h_max=0.5`): end-to-end `triangulate()` takes a median 5.34 s with the pure NumPy force step and 4.40 s with the optional C++ step, a ratio of 1.22x. The C++ mesh differs from the NumPy mesh by up to 0.38 in node position (parity at 1e-10 is not met), and the force step is only about 14 percent of the run time, so a faster force step cannot give more than 1.17x. The full table is in `benchmarks/results/speed.json`.
+
+An earlier version of this file stated 12.7 s (a 3.7x speedup over 47.2 s, 99x over v0.2.1). That figure was never measured: `benchmarks/measure_cpp_baseline.py` computes it from assumed factors. It has been removed. Of the three figures that disagreed (12.7 s, 28.8 s and 29.1 s), the kept one is 29.1 s, the only one that came from a run (`benchmarks/results/version_comparison.md`, committed 2026-05-27, `python benchmarks/compare_versions.py` with `niter=120`, a different call from the one above). The 28.8 s figure is a projection and is labelled so.
+
+The Bayesian experiment below is a design that has not been run.
 
 > **Standard-change banner (#154):** the large-domain benchmark standard is ENPAC 2003 (`benchmarks/bench_enpac.py`). It replaces WNAT. The WNAT content below is the v0.5.0 to v1.0.0alpha record, kept as history. WNAT-Onur remains as a lighter ~7k-node smoke test. The current gate is in `benchmarks/README.md` under "Large-domain standard".
 
@@ -23,7 +29,7 @@ The C++ distmesh2d solver cuts WNAT meshing from 47.2 s (v0.5.0, Numba) to 12.7 
 
 ## 1. Performance benchmark column (v1.0.0alpha)
 
-The README performance table has a v1.0.0alpha column. Location: `/home/user/ADMESH/README.md` (Performance section, table).
+Status of this section: the v0.2.1 and v0.5.0 columns are measurements from the v0.5.0 era (command and date not recorded in the repository). The v1.0.0alpha column is a **projection** from `benchmarks/measure_cpp_baseline.py` (assumed speedup factors, not a run). It is not a measurement.
 
 ```
 | Algorithm step | v0.2.1 (Python) | v0.5.0 (Numba) | v1.0.0alpha (C++) |
@@ -31,17 +37,17 @@ The README performance table has a v1.0.0alpha column. Location: `/home/user/ADM
 | domain load + SDF build | 0.018 | 0.017 | 0.017 |
 | SDF grid eval | 1.464 | 0.271 | 0.271 |
 | ... (6 more rows) ...
-| distmesh (point gen + relax) | 1255.0 | 46.5 | 12.0 |
-| **TOTAL** | **1257.5 s** | **47.2 s** | **12.7 s** |
+| distmesh (point gen + relax) | 1255.0 | 46.5 | 28.1 (projection) |
+| **TOTAL** | **1257.5 s** | **47.2 s** | **28.8 s (projection)** |
 ```
 
 Speedups:
 
-- v0.2.1 to v0.5.0: 26.6x (Numba optimizations to SDF and grading solver).
-- v0.5.0 to v1.0.0alpha: 3.7x (C++ distmesh2d with Eigen).
-- v0.2.1 to v1.0.0alpha: 99x (cumulative).
+- v0.2.1 to v0.5.0: 26.6x (measurement, v0.5.0 era; Numba optimizations to SDF and grading solver).
+- v0.5.0 to v1.0.0alpha: 1.64x (projection; the earlier 3.7x was not supported by any run).
+- v0.2.1 to v1.0.0alpha: 44x (projection, 1257.5 s to 28.8 s; the earlier 99x was not supported by any run).
 
-Target: 12.7 s on WNAT (144-ring western north atlantic) with identical quality metrics.
+Target: none is set. The current measurement is in the summary at the top of this file.
 
 ---
 
@@ -106,10 +112,10 @@ Optimizer: Bayesian optimization (Optuna or BoTorch) on the Pareto frontier. The
 
 ## 4. Expected experiment output
 
-Total runtime is ~1.5-2.5 hours:
+Total runtime is ~1.5-2.5 hours (projection; the experiment has not been run):
 
-- v0.5.0 generation: 45-50 min (Numba, 100 meshes × 47.2s each).
-- v1.0.0alpha generation: 10-15 min (C++, 3.7x speedup).
+- v0.5.0 generation: 45-50 min (projection from 47.2 s per mesh, 100 meshes; not run).
+- v1.0.0alpha generation: about 30 min (projection from 28.8 s per mesh, 100 meshes; not run).
 - PyMC regression: 10 min (NUTS sampler, 8000 draws).
 - Bayesian optimization: 5-10 min (search Pareto frontier).
 
@@ -174,7 +180,7 @@ Environments:
 | Issue | Repo | Status | Context |
 |-------|------|--------|---------|
 | #101 | ADMESH | closed (diagnostic) | Benchmark bypass → quality gate routing |
-| v0.5.0 release | ADMESH | shipped | Numba baseline (47.2s) |
+| v0.5.0 release | ADMESH | shipped | Numba baseline (47.2 s, measurement) |
 | #83 | registry | research | K=1100 quality regression (6 domains) |
 | #84 | registry | research | tri_to_quad quality CI experiment |
 
@@ -217,7 +223,7 @@ registry experiments branch
 All four goals are met.
 
 1. Produce the new benchmark column for C++.
-   - README has the v1.0.0alpha column (12.7s total, 3.7x vs v0.5.0).
+   - README has the v1.0.0alpha column (28.8 s total, a projection, not a measurement).
    - PR #102 merged.
 2. Implement C++ distmesh.
    - Eigen-based iterative point placement (distmesh_cpp.cpp).
@@ -310,6 +316,8 @@ _Timestamp: 2026-05-25._
 
 ### Numba kernel: 1257.5 s to 47.2 s
 
+Measurement, v0.5.0 era (date not recorded); command in the reproduce block below (`benchmarks/compare_versions.py`).
+
 The Numba-JIT signed-distance kernel and the `solve_iter` smoother cut end-to-end generation from 1257.5 s (v0.2.1) to 47.2 s (v0.5.0). The settings were `hmin=0.05`, `g=0.10`, `niter=120`. Mean element quality moved from 0.963 to 0.962.
 
 | | v0.2.1 | v0.5.0 (Numba) |
@@ -318,7 +326,9 @@ The Numba-JIT signed-distance kernel and the `solve_iter` smoother cut end-to-en
 | nodes / elements | 49 377 / 93 655 | 49 377 / 93 642 |
 | mean element quality | 0.963 | 0.962 |
 
-An experimental C++ distmesh kernel (unreleased, `src/admesh/_cpp/`) runs the same case in 29.1 s in the in-repo harness. That figure is a development measurement of unreleased code.
+An experimental C++ distmesh kernel (`src/admesh/_cpp/`) runs the same case in 29.1 s in the in-repo harness. That figure is a measurement (committed 2026-05-27 in `benchmarks/results/version_comparison.md`, command `python benchmarks/compare_versions.py` with the settings above). It is the figure kept for the C++ column.
+
+Current end-to-end timings of the NumPy, C++ and Numba force steps are a different, newer measurement: run `python benchmarks/bench_speed.py --runs 3` (see the summary at the top).
 
 The per-stage breakdown and the version-comparison harness are in [`benchmarks/`](../benchmarks/results/). The benchmark standard going forward is the ENPAC 2003 tidal database (272,913 nodes).
 
@@ -335,6 +345,8 @@ python benchmarks/compare_versions.py --hist \
 ```
 
 ### Batch meshing runs 5.1× faster on 8 workers
+
+Measurement (date not recorded in the repository; command at the end of this section, `scripts/bench_batch.py --wnat`). The "P2 gate: >= 4.0x" in that command is a target, not a result.
 
 `triangulate_batch` meshes several domains in parallel. The test used 8 Western North Atlantic meshes (94,777 nodes each, `h_min=0.05`, `h_max=0.10`, `max_iter=120`). 8 workers cut wall time from 218 s to 43 s, a 5.09× speedup. The figure is the median of 3 runs on a 10-core Apple Silicon machine (4 performance and 6 efficiency cores). Every batch mesh is bit-identical to the serial result: same nodes, elements, and quality.
 

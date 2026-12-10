@@ -36,6 +36,17 @@ def test_opt_in_refines_channel():
     assert (m_on.quality < 0.3).sum() < (m_off.quality < 0.3).sum()
 
 
+def test_convex_polygon_not_overrefined():
+    """A convex polygon has no channel; refinement must not inflate the mesh (#240)."""
+    poly = np.array([[0, 0], [2, 0], [2.6, 1.2], [1, 2.2], [-0.4, 1.4]], dtype=float)
+    dom = _domain_from_polygon([poly])
+    on = admesh.triangulate(dom, h_max=0.2, seed=0, boundary="fixed",
+                            quality_gate=(0, 0), channel_refine=True)
+    off = admesh.triangulate(dom, h_max=0.2, seed=0, boundary="fixed",
+                             quality_gate=(0, 0), channel_refine=False)
+    assert abs(len(on.nodes) - len(off.nodes)) <= 0.15 * len(off.nodes)
+
+
 def test_user_size_field_disables():
     dom = _dom()
     uni = lambda p: np.full(len(np.atleast_2d(p)), 0.25)
