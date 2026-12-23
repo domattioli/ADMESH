@@ -15,7 +15,6 @@ Public API:
 
 from __future__ import annotations
 
-from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -43,9 +42,11 @@ class OctreeNode:
     min_corner: np.ndarray  # shape (2,)
     max_corner: np.ndarray  # shape (2,)
     depth: int
-    parent: OctreeNode | None = None
-    children: list[OctreeNode] = field(default_factory=list)
-    neighbours: dict[str, OctreeNode | None] = field(default_factory=dict)
+    # Links stay out of repr(): following them prints the whole tree once per
+    # path through the graph, which exhausts memory on a small tree.
+    parent: OctreeNode | None = field(default=None, repr=False)
+    children: list[OctreeNode] = field(default_factory=list, repr=False)
+    neighbours: dict[str, OctreeNode | None] = field(default_factory=dict, repr=False)
     h_field: float | None = None  # size-field value at leaf centre
     points: np.ndarray | None = None  # pts inside this leaf (leaf only)
     D: float = 0.0  # signed distance to domain boundary
@@ -110,8 +111,8 @@ class OctreeNode:
         nw.neighbours["E"] = ne
         ne.neighbours["W"] = nw
 
-        # Cross-parent links (O(depth))
-        _wire_cross_parent_neighbours(sw, se, nw, ne, self.neighbours)
+        # Links across this node's own faces
+        _wire_outer_neighbours(self)
 
     def locate(self, pt: np.ndarray) -> OctreeNode:
         """Recursively locate the leaf containing point pt.
@@ -131,82 +132,31 @@ class OctreeNode:
         return self.children[child_idx].locate(pt)
 
 
-def _find_eastern_child(node: OctreeNode | None) -> OctreeNode | None:
-    """Locate the eastern (rightmost) child of node, descending if needed.
+# For each face: (indices of the children that touch it, indices of the children
+# of the node across that face which they meet). Children are SW, SE, NW, NE.
+_FACE_CHILDREN = {
+    "N": ((2, 3), (0, 1)),
+    "S": ((0, 1), (2, 3)),
+    "E": ((1, 3), (0, 2)),
+    "W": ((0, 2), (1, 3)),
+}
 
-    Used to find which child of a sibling faces west towards a target child.
-    Returns the child at the same depth as the target, or None if node is None.
+
+def _wire_outer_neighbours(node: OctreeNode) -> None:
+    """Link the children of ``node`` across the outer faces of ``node``.
+
+    A link points to the node across the face that has the same depth as the
+    child, or to the coarser leaf there when no such node exists. The links are
+    correct when ``node.neighbours`` is correct and the nodes across are fully
+    split, which :meth:`OctreeTree._collect_leaves` guarantees.
     """
-    if node is None:
-        return None
-    if node.is_leaf():
-        return node
-    # Return the eastern children: SE (index 1) or NE (index 3)
-    # We descend recursively to match depth
-    return node.children[1] if node.children[1].is_leaf() else _find_eastern_child(node.children[1])
-
-
-def _find_western_child(node: OctreeNode | None) -> OctreeNode | None:
-    """Locate the western (leftmost) child of node, descending if needed."""
-    if node is None:
-        return None
-    if node.is_leaf():
-        return node
-    # Return the western children: SW (index 0) or NW (index 2)
-    return node.children[0] if node.children[0].is_leaf() else _find_western_child(node.children[0])
-
-
-def _find_northern_child(node: OctreeNode | None) -> OctreeNode | None:
-    """Locate the northern (topmost) child of node, descending if needed."""
-    if node is None:
-        return None
-    if node.is_leaf():
-        return node
-    # Return the northern children: NW (index 2) or NE (index 3)
-    return node.children[2] if node.children[2].is_leaf() else _find_northern_child(node.children[2])
-
-
-def _find_southern_child(node: OctreeNode | None) -> OctreeNode | None:
-    """Locate the southern (bottommost) child of node, descending if needed."""
-    if node is None:
-        return None
-    if node.is_leaf():
-        return node
-    # Return the southern children: SW (index 0) or SE (index 1)
-    return node.children[0] if node.children[0].is_leaf() else _find_southern_child(node.children[0])
-
-
-def _wire_cross_parent_neighbours(
-    sw: OctreeNode,
-    se: OctreeNode,
-    nw: OctreeNode,
-    ne: OctreeNode,
-    parent_neighbours: dict[str, OctreeNode | None],
-) -> None:
-    """Wire cross-parent neighbour links for 4 children.
-
-    When parent P splits into children {SW, SE, NW, NE}, each child's
-    external faces inherit from P's neighbours. Internal faces are sibling links.
-
-    Args:
-        sw, se, nw, ne: the 4 children (must be leaves, just created).
-        parent_neighbours: the parent's neighbour dict before split.
-    """
-    # SW external faces: W, S
-    sw.neighbours["W"] = _find_eastern_child(parent_neighbours.get("W"))
-    sw.neighbours["S"] = _find_northern_child(parent_neighbours.get("S"))
-
-    # SE external faces: E, S
-    se.neighbours["E"] = _find_western_child(parent_neighbours.get("E"))
-    se.neighbours["S"] = _find_northern_child(parent_neighbours.get("S"))
-
-    # NW external faces: W, N
-    nw.neighbours["W"] = _find_eastern_child(parent_neighbours.get("W"))
-    nw.neighbours["N"] = _find_southern_child(parent_neighbours.get("N"))
-
-    # NE external faces: E, N
-    ne.neighbours["E"] = _find_western_child(parent_neighbours.get("E"))
-    ne.neighbours["N"] = _find_southern_child(parent_neighbours.get("N"))
+    for face, (own, facing) in _FACE_CHILDREN.items():
+        across = node.neighbours.get(face)
+        for k_own, k_facing in zip(own, facing):
+            if across is None or across.is_leaf():
+                node.children[k_own].neighbours[face] = across
+            else:
+                node.children[k_own].neighbours[face] = across.children[k_facing]
 
 
 @dataclass
@@ -223,69 +173,62 @@ class OctreeTree:
     max_depth: int
     leaves: list[OctreeNode] = field(default_factory=list)
 
-    def _collect_leaves(self, node: OctreeNode | None = None) -> None:
-        """Recursively collect all leaf nodes into self.leaves."""
-        if node is None:
-            node = self.root
-            self.leaves = []
-        if node.is_leaf():
-            self.leaves.append(node)
-        else:
-            for child in node.children:
-                self._collect_leaves(child)
+    def _collect_leaves(self) -> None:
+        """Rebuild ``self.leaves`` and every neighbour link, parents first.
+
+        ``OctreeNode.split`` links the new children only to nodes that exist at
+        that moment, and it does not update the nodes on the other side. The
+        links are therefore stale once a neighbour is split later. Walking the
+        finished tree from the root makes every link current again.
+        """
+        self.leaves = []
+        stack = [self.root]
+        while stack:
+            node = stack.pop()
+            if node.is_leaf():
+                self.leaves.append(node)
+            else:
+                _wire_outer_neighbours(node)
+                stack.extend(reversed(node.children))
 
     def _violates_2to1(self, leaf: OctreeNode) -> bool:
-        """Check if leaf violates 2:1 balance with any leaf neighbour."""
-        leaf_size = leaf.size
-        for neighbour in leaf.neighbours.values():
+        """Return True if a leaf across a face is over twice, or under half, the size.
+
+        Reads the neighbour links, so ``_collect_leaves`` must have run since
+        the last split.
+        """
+        for face, neighbour in leaf.neighbours.items():
             if neighbour is None:
                 continue
-            # Find actual leaf neighbour (descend if internal)
-            nb = neighbour if neighbour.is_leaf() else None
-            if nb is None:
-                continue
-            nb_size = nb.size
-            if nb_size > 2.0 * leaf_size + 1e-10 or leaf_size > 2.0 * nb_size + 1e-10:
+            if neighbour.is_leaf():
+                if neighbour.depth < leaf.depth - 1:
+                    return True
+            elif any(not neighbour.children[k].is_leaf() for k in _FACE_CHILDREN[face][1]):
                 return True
         return False
 
     def balance_2to1(self) -> None:
-        """Work-queue 2:1 balancing.
+        """Split coarse leaves until face neighbours differ by at most one level.
 
-        Iteratively splits leaves that violate the 2:1 constraint until
-        no leaf violates it. Uses a FIFO work queue to avoid rebuilding
-        adjacency after each split.
+        Each round refreshes the neighbour links and splits every leaf that has
+        a leaf more than one level finer across a face. Only the coarse side is
+        split, so balancing never makes a cell smaller than the finest cell
+        already present, and the number of rounds is bounded by the tree depth.
         """
-        # Collect initial violators
-        queue: deque[OctreeNode] = deque()
-        for leaf in self.leaves:
-            if self._violates_2to1(leaf):
-                queue.append(leaf)
-
-        iteration = 0
-        cap = 10 * len(self.leaves)
-
-        while queue and iteration < cap:
-            leaf = queue.popleft()
-            # Leaf may have been split by a neighbour; skip if no longer a leaf
-            if not leaf.is_leaf():
-                iteration += 1
-                continue
-            # Re-check violation (it may have been resolved by a neighbour's split)
-            if not self._violates_2to1(leaf):
-                iteration += 1
-                continue
-            # Split the leaf
-            leaf.split(self.max_depth)
-            # Enqueue new violators among neighbours of the 4 new children
-            for child in leaf.children:
-                for neighbour in child.neighbours.values():
-                    if neighbour and neighbour.is_leaf() and self._violates_2to1(neighbour):
-                        queue.append(neighbour)
-            iteration += 1
-
-        # Recollect leaves after balancing
-        self._collect_leaves()
+        while True:
+            self._collect_leaves()
+            too_coarse = {
+                id(nb): nb
+                for leaf in self.leaves
+                for nb in leaf.neighbours.values()
+                if nb is not None
+                and nb.is_leaf()
+                and nb.depth < min(leaf.depth - 1, self.max_depth)
+            }
+            if not too_coarse:
+                return
+            for nb in too_coarse.values():
+                nb.split(self.max_depth)
 
 
 def build_octree(
@@ -322,20 +265,14 @@ def build_octree(
     # Build the tree via recursive subdivision
     _build_tree_recursive(root, domain, h_min, max_depth, h_max)
 
-    # Collect all leaves
-    tree._collect_leaves()
-
-    # Apply 2:1 balancing
+    # Collect all leaves and apply 2:1 balancing
     tree.balance_2to1()
 
-    # Populate int-index neighbor lists for backward compat
-    leaf_to_idx = {id(leaf): i for i, leaf in enumerate(tree.leaves)}
-    for leaf in tree.leaves:
-        leaf.neighbors = [
-            leaf_to_idx[id(nb)]
-            for nb in leaf.neighbours.values()
-            if nb is not None and nb.is_leaf() and id(nb) in leaf_to_idx
-        ]
+    # Populate int-index neighbor lists for backward compat. A leaf links to
+    # only one node per face, so finer neighbours come from their own links.
+    for i, j in leaf_graph(tree)[0].tolist():
+        tree.leaves[i].neighbors.append(j)
+        tree.leaves[j].neighbors.append(i)
 
     # Compute h-field at each leaf centre
     for leaf in tree.leaves:
@@ -429,7 +366,8 @@ def leaf_graph(tree: OctreeTree) -> tuple[np.ndarray, np.ndarray]:
         tree: OctreeTree object.
 
     Returns:
-        edges: (n_edges, 2) ndarray of leaf adjacency pairs.
+        edges: (n_edges, 2) ndarray of leaf adjacency pairs ``(i, j)``, ``i < j``.
+            Every pair of leaves that shares part of a face is listed once.
         spacing: (n_edges,) array of centre-to-centre distances per edge.
     """
     edges: list[list[int]] = []
@@ -442,8 +380,10 @@ def leaf_graph(tree: OctreeTree) -> tuple[np.ndarray, np.ndarray]:
         for neighbour in leaf.neighbours.values():
             if neighbour is not None and neighbour.is_leaf():
                 j = leaf_to_idx.get(id(neighbour))
-                if j is not None and i < j:
-                    edges.append([i, j])
+                # Equal sizes link both ways: keep one. A coarser neighbour
+                # links to the parent of this leaf, never back to the leaf.
+                if j is not None and (i < j or neighbour.depth < leaf.depth):
+                    edges.append([min(i, j), max(i, j)])
                     cj = neighbour.center
                     spacings.append(float(np.hypot(cj[0] - ci[0], cj[1] - ci[1])))
 
