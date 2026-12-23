@@ -19,6 +19,27 @@ mesh = admesh.triangulate("my_domain.json", h_max=0.1)
 mesh = admesh.triangulate("existing_mesh.14", h_max=0.05)
 ```
 
+### Draw a domain in the browser
+
+[admesh.domattioli.com](https://admesh.domattioli.com/) lets you draw a domain, mesh it and download the fort.14 file without installing Python.
+
+1. Press **Draw a domain**.
+2. Set **Units per grid square**, so that the drawing area has the size you need. `h_min` and `h_max` use the same unit.
+3. Click to place the points of the outer boundary. Click the first point to close it.
+4. Optional: draw islands inside the boundary in the same way. An island stays empty in the mesh.
+5. Press **Mesh**, then **Download fort.14**.
+
+You can drag a point, select and delete it, or undo a change. **Type or edit coordinates** does the same work from the keyboard. The page checks the drawing first and says in words what to fix, for example a boundary that crosses itself or an island that touches another one.
+
+The lower left corner of the drawing area is (0, 0). The fort.14 file has zero depth, and every boundary has code 1 (`BoundaryType.MAINLAND`), islands included. Set the depths and any open boundary before you run a model.
+
+**Download domain (.json)** saves the drawing in the [JSON format](#json-format) below, so Python can mesh the same domain:
+
+```python
+mesh = admesh.triangulate("drawn-domain.json", h_max=60)
+mesh.to_fort14("drawn-domain.14")
+```
+
 ### Load from the registry
 
 See [Registry Integration](#registry-integration) for setup.
