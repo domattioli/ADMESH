@@ -71,7 +71,7 @@ def _domain_from_polygon(
     bbox : tuple[float, float, float, float] | None
         Optional declared bounding box as (xmin, ymin, xmax, ymax).
         If provided, validates the 4-tuple and uses it as the Domain bbox.
-        If None, computes bbox from ring extent (default behavior).
+        If None, computes bbox from the extent of all rings (default behavior).
 
     Returns
     -------
@@ -104,12 +104,14 @@ def _domain_from_polygon(
             raise ValueError(f"bbox ymin ({ymin}) must be < ymax ({ymax})")
         final_bbox = bbox_floats
     else:
-        # Default: compute from ring extent
+        # Default: extent of every ring. A later ring can lie outside the first
+        # one: a mesh in several parts has one outline per part.
+        extent = np.vstack([np.asarray(r, dtype=np.float64).reshape(-1, 2) for r in rings])
         final_bbox = (
-            float(outer[:, 0].min()),
-            float(outer[:, 1].min()),
-            float(outer[:, 0].max()),
-            float(outer[:, 1].max()),
+            float(extent[:, 0].min()),
+            float(extent[:, 1].min()),
+            float(extent[:, 0].max()),
+            float(extent[:, 1].max()),
         )
 
     from admesh._fast_sdf import fast_sdf
