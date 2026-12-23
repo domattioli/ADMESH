@@ -559,4 +559,45 @@ def fast_sdf(rings: list[np.ndarray], knn: int = 32, grid_density: float = 1.0) 
             return _sdf_numpy_pruned(px, py, ax, ay, bx, by, prune)
         return _sdf_numpy(px, py, ax, ay, bx, by)
 
+    sdf.exact_distance = True  # pointwise and exact, so solver_view() may wrap it
     return sdf
+
+
+def solver_view(
+    sdf: Callable[[np.ndarray], np.ndarray],
+    bbox: tuple[float, float, float, float],
+    geps: float,
+    ncell: int = 256,
+) -> Callable[[np.ndarray], np.ndarray]:
+    """Return ``sdf`` with the values deep inside the domain replaced by ``-inf``.
+
+    distmesh compares the signed distance with ``0`` and ``+-geps`` and uses its
+    value only where it is positive. Those tests give the same answer when every
+    distance below ``-2 * geps`` reads ``-inf``, and most points are that deep.
+    ``bbox`` is cut into ``ncell**2`` cells. A distance changes by at most the
+    length of the step, so a cell is deep when its centre is deeper than
+    ``2 * geps`` plus half the cell diagonal. Points in all other cells, and
+    outside ``bbox``, get the value of ``sdf`` unchanged.
+
+    ``sdf`` must be an exact distance (``sdf.exact_distance``, set by
+    :func:`fast_sdf`).
+    """
+    x0, y0, x1, y1 = (float(v) for v in bbox)
+    cw = (x1 - x0) / ncell
+    ch = (y1 - y0) / ncell
+    if not (cw > 0.0 and ch > 0.0):
+        return sdf
+    X, Y = np.meshgrid(x0 + (np.arange(ncell) + 0.5) * cw, y0 + (np.arange(ncell) + 0.5) * ch)
+    reach = 0.5 * np.hypot(cw, ch) * (1.0 + 1e-6) + 2.0 * geps
+    deep = np.zeros((ncell + 2, ncell + 2), dtype=bool)  # border: outside bbox
+    deep[1:-1, 1:-1] = (sdf(np.column_stack([X.ravel(), Y.ravel()])) < -reach).reshape(X.shape)
+
+    def view(p: np.ndarray) -> np.ndarray:
+        ix = np.clip(np.floor((p[:, 0] - x0) / cw), -1, ncell).astype(np.int64) + 1
+        iy = np.clip(np.floor((p[:, 1] - y0) / ch), -1, ncell).astype(np.int64) + 1
+        near = ~deep[iy, ix]
+        out = np.full(len(p), -np.inf)
+        out[near] = sdf(p[near])
+        return out
+
+    return view
