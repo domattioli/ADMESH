@@ -1,8 +1,10 @@
 """Registry client tests over a mocked urllib (no network, no token)."""
 
 import hashlib
+import http.server
 import io
 import json
+import threading
 import urllib.error
 
 import pytest
@@ -238,3 +240,88 @@ def test_base_url_scheme_allowed(monkeypatch, url):
     calls = _fake(monkeypatch, lambda r: _Resp(b"[]"))
     rc.list_names()
     assert len(calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Real HTTP exchanges with servers on 127.0.0.1 (no external network)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def local_server(monkeypatch):
+    """Start handlers on 127.0.0.1; the first one becomes VALENCE_API_URL."""
+    monkeypatch.setenv("VALENCE_TOKEN", TOKEN)
+    for var in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(var, raising=False)
+    servers = []
+
+    def start(do_get):
+        handler = type("H", (http.server.BaseHTTPRequestHandler,),
+                       {"do_GET": do_get, "log_message": lambda *a: None})
+        srv = http.server.HTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        servers.append(srv)
+        monkeypatch.setenv("VALENCE_API_URL", f"http://127.0.0.1:{srv.server_port}")
+        return srv.server_port
+
+    yield start
+    for srv in servers:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_token_is_not_sent_to_a_redirect_target(local_server):
+    seen = []
+
+    def other(h):
+        seen.append(h.headers.get("Authorization"))
+        h.send_response(200)
+        h.end_headers()
+        h.wfile.write(b"[]")
+
+    port = local_server(other)
+
+    def api(h):
+        assert h.headers.get("Authorization") == f"Bearer {TOKEN}"
+        h.send_response(302)
+        h.send_header("Location", f"http://localhost:{port}/")
+        h.end_headers()
+
+    local_server(api)
+    rc.list_names()
+    assert seen == [None]
+
+
+def test_connection_cut_in_the_body_is_unavailable(local_server):
+    def cut(h):
+        h.send_response(200)
+        h.send_header("Content-Length", "5000")
+        h.end_headers()
+        h.wfile.write(b'{"sha')
+
+    local_server(cut)
+    with pytest.raises(rc.RegistryUnavailableError, match="unavailable"):
+        rc.fetch_hash("A")
+
+
+def test_non_http_answer_is_unavailable(local_server):
+    local_server(lambda h: h.wfile.write(b"not http\r\n\r\n"))
+    with pytest.raises(rc.RegistryUnavailableError, match="unavailable"):
+        rc.list_names()
+
+
+@pytest.mark.parametrize("url", ["http://localhost:abc", "https://api test"])
+def test_malformed_base_url_names_the_variable(monkeypatch, url):
+    monkeypatch.setenv("VALENCE_TOKEN", TOKEN)
+    monkeypatch.setenv("VALENCE_API_URL", url)
+    with pytest.raises(rc.RegistryError, match="VALENCE_API_URL"):
+        rc.list_names()
+
+
+@pytest.mark.parametrize("token", ["s3cret\nvalue", "s3cret\u2026"])
+def test_unsendable_token_is_an_auth_error_without_the_token(env, monkeypatch, token):
+    """http.client would raise a plain ValueError that quotes the token."""
+    monkeypatch.setenv("VALENCE_TOKEN", token)
+    with pytest.raises(rc.RegistryAuthError, match="VALENCE_TOKEN") as ei:
+        rc.list_names()
+    assert "s3" not in str(ei.value)
