@@ -76,10 +76,15 @@ class _Cursor:
         self._iter = iter(self._lines)
         self.line_no = 0
 
-    def next_line(self, expected: str) -> str:
+    def next_line(self, expected: str, *, keep_blank: bool = False) -> str:
+        """Next line that is not blank, as Fortran's ``READ(14,*)`` takes it."""
         try:
             self.line_no += 1
-            return next(self._iter)
+            line = next(self._iter)
+            while not (keep_blank or line.strip()):
+                self.line_no += 1
+                line = next(self._iter)
+            return line
         except StopIteration:
             raise Fort14ParseError(self.line_no, expected, "<EOF>") from None
 
@@ -94,10 +99,22 @@ def _parse_int(token: str, cursor: _Cursor, expected: str) -> int:
         raise cursor.fail(expected, token) from None
 
 
+def _parse_count(token: str, cursor: _Cursor, expected: str) -> int:
+    count = _parse_int(token, cursor, expected)
+    if count < 0:
+        raise cursor.fail(f"non-negative {expected}", token)
+    return count
+
+
 def _parse_float(token: str, cursor: _Cursor, expected: str) -> float:
     try:
         return float(token)
     except (TypeError, ValueError):
+        pass
+    try:
+        # Fortran double precision: 1.5D+01.
+        return float(token.upper().replace("D", "E"))
+    except (AttributeError, ValueError):
         raise cursor.fail(expected, token) from None
 
 
@@ -121,6 +138,9 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
     flip. Unmapped IBTYPE codes are preserved as plain ``int`` values in
     :attr:`BoundarySegment.bc_type`.
 
+    After the title, blank lines are skipped and ``D`` is accepted as an
+    exponent letter, as in the Fortran list-directed reads of ADCIRC.
+
     Raises
     ------
     Fort14ParseError
@@ -130,7 +150,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
     lines, handle = _open_text(path)
     try:
         cursor = _Cursor(lines)
-        title = cursor.next_line("AGRID title line").strip()
+        title = cursor.next_line("AGRID title line", keep_blank=True).strip()
 
         header = cursor.next_line("'NE NN' counts line").split()
         if len(header) < 2:
@@ -195,7 +215,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
 
         # Open boundary block.
         n_open_segs_line = cursor.next_line("'NOPE' open-segment count")
-        n_open_segs = _parse_int(
+        n_open_segs = _parse_count(
             n_open_segs_line.split()[0] if n_open_segs_line.strip() else "",
             cursor,
             "integer NOPE",
@@ -211,7 +231,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                 raise cursor.fail(
                     "open-segment node-count line", seg_line
                 )
-            n_seg_nodes = _parse_int(
+            n_seg_nodes = _parse_count(
                 seg_tokens[0], cursor, "integer open-segment node count"
             )
             # IBTYPE optional in open-segment header — defaults to 0 (OPEN).
@@ -248,7 +268,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
 
         # Land boundary block.
         n_land_segs_line = cursor.next_line("'NBOU' land-segment count")
-        n_land_segs = _parse_int(
+        n_land_segs = _parse_count(
             n_land_segs_line.split()[0] if n_land_segs_line.strip() else "",
             cursor,
             "integer NBOU",
@@ -262,7 +282,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                 raise cursor.fail(
                     "land-segment 'NVELL IBTYPE' (2 ints)", seg_line
                 )
-            n_seg_nodes = _parse_int(
+            n_seg_nodes = _parse_count(
                 seg_tokens[0], cursor, "integer land-segment node count"
             )
             bc_code = _parse_int(seg_tokens[1], cursor, "integer IBTYPE")
@@ -374,7 +394,8 @@ def write_fort14(
         close = True
 
     try:
-        out.write(f"{mesh.title}\n")
+        # The title is one record; a line break in it would shift every line.
+        out.write(" ".join(mesh.title.splitlines()) + "\n")
         out.write(f"{mesh.n_elements} {mesh.n_nodes}\n")
         for i in range(mesh.n_nodes):
             out.write(
