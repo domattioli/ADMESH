@@ -17,6 +17,7 @@ deterministic — given the same ``Mesh``, emits byte-identical output.
 
 from __future__ import annotations
 
+import io
 import os
 from typing import TYPE_CHECKING, Iterator
 
@@ -27,7 +28,7 @@ from admesh.boundary_types import BoundaryType
 from admesh.share_hint import maybe_log_share_hint
 
 if TYPE_CHECKING:
-    from typing import TextIO
+    from typing import BinaryIO, TextIO
 
 __all__ = ["Fort14ParseError", "read_fort14", "write_fort14"]
 
@@ -119,19 +120,32 @@ def _parse_float(token: str, cursor: _Cursor, expected: str) -> float:
 
 
 def _open_text(
-    path: "str | os.PathLike[str] | TextIO",
-) -> tuple["Iterator[str]", "object | None"]:
-    """Return a line iterator and a handle to close (or None for buffers)."""
+    path: "str | os.PathLike[str] | TextIO | BinaryIO",
+) -> tuple["Iterator[str]", io.StringIO]:
+    """Return a line iterator and the internal buffer to close.
+
+    Only the numbers in a mesh file are ASCII by definition; titles and
+    comments are free text. Bytes that are not UTF-8 are read as Latin-1,
+    which accepts every byte. Only line ends separate lines, unlike
+    ``str.splitlines``, which also breaks on form feeds and on 0x85.
+    """
+    data: str | bytes
     if hasattr(path, "read"):
-        text = path.read()
-        if isinstance(text, bytes):
-            text = text.decode("utf-8")
-        return iter(text.splitlines()), None
-    fh = open(os.fspath(path), encoding="utf-8")
-    return (line.rstrip("\n") for line in fh), fh
+        data = path.read()
+    else:
+        with open(os.fspath(path), "rb") as fh:
+            data = fh.read()
+    if isinstance(data, bytes):
+        raw = data
+        try:
+            data = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            data = raw.decode("latin-1")
+    buffer = io.StringIO(data, newline=None)
+    return (line.rstrip("\n") for line in buffer), buffer
 
 
-def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
+def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
     """Parse an ADCIRC v55 fort.14 file into a :class:`Mesh`.
 
     Applies 1-based → 0-based index conversion and depth → elevation sign
@@ -323,8 +337,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
             title=title,
         )
     finally:
-        if handle is not None:
-            handle.close()
+        handle.close()
 
 
 def _coerce_bc(code: int) -> "BoundaryType | int":

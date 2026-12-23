@@ -41,7 +41,7 @@ def _load(name: str, mesh_id: str) -> tuple[Domain, dict]:
             stacklevel=3,
         )
     payload, hashes = _client.fetch_mesh(name)
-    src = read_fort14(io.StringIO(payload.decode("utf-8")))
+    src = read_fort14(io.BytesIO(payload))
     meta = {"name": name, "sha256": hashes["sha256"]}
     import dataclasses
 
