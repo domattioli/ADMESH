@@ -726,6 +726,67 @@ def _medial_contribution(
     return _medial_leaf_lookup(tree, h_leaf), floor
 
 
+def _finite_sizes(fh: Callable, fill: float) -> Callable:
+    """Return ``fh`` with NaN, infinite and non-positive sizes set to ``fill``.
+
+    One such value makes every force in the solver NaN, which leaves a mesh of
+    the boundary nodes alone.
+    """
+    warned = False
+
+    def g(pts):
+        nonlocal warned
+        h = np.asarray(fh(pts), dtype=np.float64)
+        bad = ~(np.isfinite(h) & (h > 0.0))
+        if not bad.any():
+            return h
+        if not warned:
+            warned = True
+            warnings.warn(
+                f"triangulate: the size field gave {int(bad.sum())} NaN, infinite "
+                f"or non-positive value(s); using {fill:.6g} there.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return np.where(bad, fill, h)
+
+    return g
+
+
+def _at_least(fh: Callable, floor: float) -> Callable:
+    """Return ``fh`` with sizes below ``floor`` raised to ``floor``."""
+
+    def g(pts):
+        return np.maximum(fh(pts), floor)
+
+    return g
+
+
+def _smallest_size(
+    fh: Callable, sdf: Callable, bbox, points: np.ndarray, h0: float, step_min: float
+) -> float:
+    """Smallest value of ``fh`` inside the domain, found by sampling.
+
+    Samples ``points`` and a lattice, and refines the lattice until its spacing
+    resolves the smallest size found (or reaches ``step_min``). The first
+    lattice has 2e4 points or the spacing ``h0``, whichever is finer; a dip
+    narrower than that spacing can be missed.
+    """
+    x0, y0, x1, y1 = (float(v) for v in bbox)
+    smallest = float(np.min(fh(points))) if len(points) else np.inf
+    step = min(h0, float(np.sqrt((x1 - x0) * (y1 - y0) / 2e4)))
+    while True:
+        step = max(step, step_min)
+        X, Y = np.meshgrid(np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step))
+        q = np.column_stack([X.ravel(), Y.ravel()])
+        q = q[np.asarray(sdf(q)).reshape(-1) < 0.0]
+        if len(q):
+            smallest = min(smallest, float(np.min(fh(q))))
+        if smallest >= step or step <= step_min:
+            return smallest
+        step = smallest
+
+
 def _split_collinear(p: np.ndarray, t: np.ndarray) -> np.ndarray:
     """Re-insert points qhull omitted as collinear/coplanar on a triangle edge.
 
@@ -1095,6 +1156,9 @@ def triangulate(
     #      a uniform clamping size field so the bounds are not silently ignored.
     #   4. Neither — uniform sizing falls through (`fh=None`).
     medial_fn = None
+    if h_max is None and h_min is not None:
+        h0 = max(h0, float(h_min))
+    _h_top = float(h0)  # h_max or its default; ``h0`` can be lowered below
     if medial_method is not None:
         _m_hmax = float(h0)
         _m_hmin = float(h_min) if h_min is not None else _m_hmax / 100.0
@@ -1152,12 +1216,8 @@ def triangulate(
             # Create a clamping size field directly to avoid warning noise.
             def _clamped_uniform(pts):
                 pts_arr = np.asarray(pts, dtype=np.float64)
-                n = pts_arr.shape[0]
-                # Return uniform field, already clamped to [h_min, h_max]
-                result = np.full(n, h_max if h_max is not None else h_min or 1.0, dtype=np.float64)
-                if h_min is not None and h_max is not None:
-                    result[:] = h_max  # Use h_max as the target (conservative for refinement)
-                return result
+                # h_max (or its default) is the target; h_min is only a bound.
+                return np.full(pts_arr.shape[0], _h_top, dtype=np.float64)
             user_phase2 = (_clamped_uniform,)
 
         if medial_fn is not None:
@@ -1186,6 +1246,10 @@ def triangulate(
         )
     else:
         fh = size_field  # may still be None — uniform sizing
+
+    _user_sized = size_field is not None or bool(user_contribs)
+    if _user_sized:
+        fh = _finite_sizes(fh, _h_top)
 
     if channel_refine is True and size_field is not None:
         warnings.warn(
@@ -1243,10 +1307,44 @@ def triangulate(
         fh = limit_gradient(_h, tuple(port_domain.bbox), g=0.2)
         h0 = _hmin_c
 
+    if _user_sized:
+        # The solver seeds a lattice of spacing ``h0`` and thins it by the size
+        # field, so ``h0`` must not exceed the smallest size, or the mesh comes
+        # out coarser than asked for everywhere.
+        _bb = port_domain.bbox
+        _h_limit = float(np.sqrt((_bb[2] - _bb[0]) * (_bb[3] - _bb[1]) / 2e6))
+        _known = [
+            np.asarray(r, dtype=np.float64).reshape(-1, 2)
+            for r in (
+                getattr(domain, "pts", None),
+                getattr(domain, "boundary_polygon", None),
+                *(getattr(domain, "holes", None) or ()),
+            )
+            if r is not None and np.size(r)
+        ]
+        _floor = _smallest_size(
+            fh, _sdf_of(domain), _bb,
+            np.vstack(_known) if _known else np.empty((0, 2)), h0, _h_limit,
+        )
+        if h_min is not None:
+            _floor = max(_floor, float(h_min))
+        if _floor < _h_limit:
+            warnings.warn(
+                f"triangulate: the size field goes down to {_floor:.3g}, which "
+                f"needs more than 2e6 lattice nodes; using {_h_limit:.3g} as the "
+                "smallest size. Pass h_min to set it.",
+                UserWarning,
+                stacklevel=2,
+            )
+            _floor = min(_h_limit, h0)
+        if _floor < h0:
+            h0 = _floor
+            fh = _at_least(fh, h0)
+
     if background == "octree":
         from admesh.octree import octree_size_field
         _bbox = port_domain.bbox
-        _hmax_o = float(h_max) if h_max is not None else h0
+        _hmax_o = _h_top
         _hmin_o = float(h_min) if h_min is not None else _hmax_o / 100.0
         _base = fh if fh is not None else (
             lambda pts: np.full(len(np.atleast_2d(pts)), _hmax_o, dtype=float))
