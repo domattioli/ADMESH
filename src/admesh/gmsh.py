@@ -16,8 +16,14 @@ Conventions, confined to this I/O boundary:
   via :data:`LABEL_TO_BC` (``open`` ↔ OPEN, ``mainland`` ↔ MAINLAND,
   ``island`` ↔ ISLAND, ``mainland_flux`` ↔ MAINLAND_FLUX). Unmapped
   ADCIRC codes round-trip as a plain ``int`` via the ``bc<code>`` name,
-  mirroring fort.14's unmapped-code handling. ``is_open`` is ``True``
-  only for OPEN segments.
+  mirroring fort.14's unmapped-code handling. The label also carries the
+  fort.14 block: ``open`` is code 0 in the open block, ``open_bc<code>``
+  is any other code in the open block, and every other label is a land
+  segment. Code 0 in the land block (ADCIRC's external mainland boundary)
+  is written as ``bc0`` so that it does not read back as open ocean.
+- The lines of one dim-1 group are joined into node paths, whatever their
+  order and direction in the file. A group that holds several separate
+  curves, or curves that branch, gives one segment per path.
 - Triangles are emitted under a single dim-2 physical group ``domain``.
 
 Only ASCII format 2.2 is supported; the reader raises
@@ -45,7 +51,7 @@ __all__ = ["GmshParseError", "read_msh", "write_msh", "LABEL_TO_BC"]
 _GMSH_LINE = 1
 _GMSH_TRI = 2
 
-# label ↔ BoundaryType. is_open is True only for OPEN.
+# label ↔ BoundaryType. "open" implies the open block, the others the land block.
 LABEL_TO_BC: dict[str, BoundaryType] = {
     "open": BoundaryType.OPEN,
     "mainland": BoundaryType.MAINLAND,
@@ -53,7 +59,6 @@ LABEL_TO_BC: dict[str, BoundaryType] = {
     "mainland_flux": BoundaryType.MAINLAND_FLUX,
 }
 _BC_TO_LABEL: dict[int, str] = {
-    int(BoundaryType.OPEN): "open",
     int(BoundaryType.MAINLAND): "mainland",
     int(BoundaryType.ISLAND): "island",
     int(BoundaryType.MAINLAND_FLUX): "mainland_flux",
@@ -130,9 +135,11 @@ def _label_to_bc(label: str) -> tuple["BoundaryType | int", bool]:
     if label in LABEL_TO_BC:
         bc = LABEL_TO_BC[label]
         return bc, bc is BoundaryType.OPEN
-    if label.startswith("bc"):
+    is_open = label.startswith("open_bc")
+    code = label.removeprefix("open_")
+    if code.startswith("bc"):
         try:
-            return int(label[2:]), False
+            return int(code[2:]), is_open
         except ValueError:
             pass
     raise ValueError(f"unrecognized boundary physical-group label: {label!r}")
@@ -164,7 +171,8 @@ def read_msh(path: "str | os.PathLike[str] | TextIO") -> Mesh:
     lines, handle = _open_text(path)
     cursor = _Cursor(lines)
     try:
-        names: dict[int, str] = {}
+        # Tags are unique per dimension only, so the dimension is in the key.
+        names: dict[tuple[int, int], str] = {}
         coords: dict[int, tuple[float, float, float]] = {}
         tris: list[tuple[int, int, int]] = []
         # physical tag -> ordered list of (a, b) 0-based line endpoints
@@ -192,8 +200,8 @@ def read_msh(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                     parts = cursor.next_line("dim tag \"name\"").split(maxsplit=2)
                     if len(parts) < 3:
                         raise cursor.fail("dim tag \"name\"", " ".join(parts))
-                    tag = _parse_int(parts[1], cursor)
-                    names[tag] = parts[2].strip().strip('"')
+                    dim_tag = (_parse_int(parts[0], cursor), _parse_int(parts[1], cursor))
+                    names[dim_tag] = parts[2].strip().strip('"')
                 _expect_end(cursor, "$EndPhysicalNames")
             elif line == "$Nodes":
                 saw_nodes = True
@@ -229,6 +237,10 @@ def read_msh(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                         phys = tags[0] if tags else 0
                         lines_by_tag.setdefault(phys, []).append((conn[0], conn[1]))
                     # Other element types (points, quads, …) ignored for MVP.
+                    if saw_nodes and etype in (_GMSH_TRI, _GMSH_LINE):
+                        for nid in conn:
+                            if nid not in coords:
+                                raise cursor.fail("a node id listed in $Nodes", str(nid))
                 _expect_end(cursor, "$EndElements")
             # Unknown sections are skipped silently (Gmsh forward-compat).
 
@@ -239,6 +251,51 @@ def read_msh(path: "str | os.PathLike[str] | TextIO") -> Mesh:
     finally:
         if handle is not None and hasattr(handle, "close"):
             handle.close()
+
+
+def _join_lines(lines: list[tuple[int, int]]) -> list[list[int]]:
+    """Join 2-node lines into node paths; every step of a path is an input line.
+
+    Lines that already follow each other in the file stay together, so a
+    segment written by :func:`write_msh` comes back unchanged. The remaining
+    pieces are joined where exactly two piece ends meet, reversing a piece
+    when needed. A path keeps the direction of its first piece in the file.
+    """
+    pieces: list[list[int]] = []
+    for a, b in lines:
+        if pieces and pieces[-1][-1] == a:
+            pieces[-1].append(b)
+        else:
+            pieces.append([a, b])
+    if len(pieces) == 1:
+        return pieces
+
+    at_node: dict[int, list[int]] = {}
+    for k, piece in enumerate(pieces):
+        at_node.setdefault(piece[0], []).append(k)
+        at_node.setdefault(piece[-1], []).append(k)
+
+    paths: list[list[int]] = []
+    used = [False] * len(pieces)
+    for k, piece in enumerate(pieces):
+        if used[k]:
+            continue
+        used[k] = True
+        path = list(piece)
+        # Extend forward from the last node, then backward from the first.
+        for _ in range(2):
+            while path[0] != path[-1]:
+                here = at_node[path[-1]]
+                following = [j for j in here if not used[j]]
+                if len(here) != 2 or len(following) != 1:
+                    break
+                j = following[0]
+                used[j] = True
+                nxt = pieces[j]
+                path.extend(nxt[1:] if nxt[0] == path[-1] else nxt[-2::-1])
+            path.reverse()
+        paths.append(path)
+    return paths
 
 
 def _assemble_mesh(coords, tris, lines_by_tag, names, cursor) -> Mesh:
@@ -257,7 +314,7 @@ def _assemble_mesh(coords, tris, lines_by_tag, names, cursor) -> Mesh:
     boundaries: list[BoundarySegment] = []
     # Reconstruct each dim-1 group in physical-tag order; chain its lines.
     for tag in sorted(lines_by_tag):
-        name = names.get(tag, f"bc{tag}")
+        name = names.get((1, tag), f"bc{tag}")
         base = name.rsplit("_", 1)[0] if name.rsplit("_", 1)[-1].isdigit() else name
         try:
             bc_type, is_open = _label_to_bc(base)
@@ -265,17 +322,14 @@ def _assemble_mesh(coords, tris, lines_by_tag, names, cursor) -> Mesh:
             # Foreign / unrecognized label: preserve the physical tag as a
             # plain int code (mirrors fort.14's unmapped-IBTYPE handling).
             bc_type, is_open = tag, False
-        seg_lines = lines_by_tag[tag]
-        chain = [remap[seg_lines[0][0]]]
-        for a, b in seg_lines:
-            chain.append(remap[b])
-        boundaries.append(
-            BoundarySegment(
-                node_ids=np.array(chain, dtype=np.int64),
-                bc_type=bc_type,
-                is_open=is_open,
+        for path in _join_lines(lines_by_tag[tag]):
+            boundaries.append(
+                BoundarySegment(
+                    node_ids=np.array([remap[g] for g in path], dtype=np.int64),
+                    bc_type=bc_type,
+                    is_open=is_open,
+                )
             )
-        )
 
     bathymetry = z if np.any(z != 0.0) else None
     return Mesh(
@@ -309,6 +363,13 @@ def _parse_float(token: str, cursor: _Cursor) -> float:
 # ---------------------------------------------------------------------------
 # Writer
 # ---------------------------------------------------------------------------
+
+
+def _bc_to_label(code: int, is_open: bool) -> str:
+    """Physical-group base label for an ADCIRC code in the given block."""
+    if is_open:
+        return "open" if code == int(BoundaryType.OPEN) else f"open_bc{code}"
+    return _BC_TO_LABEL.get(code, f"bc{code}")
 
 
 def write_msh(
@@ -360,7 +421,7 @@ def write_msh(
     label_counts: dict[str, int] = {}
     for seg in mesh.boundaries:
         code = int(seg.bc_type)
-        label = _BC_TO_LABEL.get(code, f"bc{code}")
+        label = _bc_to_label(code, seg.is_open)
         idx = label_counts.get(label, 0)
         label_counts[label] = idx + 1
         tag = len(phys) + 1
