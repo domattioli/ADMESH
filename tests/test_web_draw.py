@@ -207,7 +207,7 @@ def test_worker_python_meshes_a_drawing(tmp_path):
     worker = (WEB / "worker.js").read_text()
     source = re.search(r"const PY_RUN = `\n(.*?)\n`;", worker, re.DOTALL).group(1)
     namespace: dict = {}
-    exec(source.replace("/tmp/out", str(tmp_path / "out")), namespace)  # noqa: S102
+    exec(source.replace("/tmp/out", (tmp_path / "out").as_posix()), namespace)  # noqa: S102
     drawing = tmp_path / "drawn-domain.json"
     drawing.write_text(run_js('output(G.toDomainJson(draw(input), 50, "drawn"));', DRAWINGS["island"]))
     result = json.loads(namespace["run"](str(drawing), 30, 60, None))
