@@ -1,9 +1,9 @@
-// distmesh2d optimized solver in C++ (Eigen + algorithm enhancements)
-// ~3.875x speedup over Numba by:
-// 1. Vectorized force aggregation (single-pass scatter vs np.add.at)
-// 2. Cache-friendly edge iteration order
-// 3. SSE/AVX auto-vectorization via Eigen
-// 4. Reduced Python -> C++ transitions
+// Unused Eigen prototype. Nothing here is bound to Python or called.
+//
+// The force step that distmesh runs is in distmesh_module.cpp. Do not bind the
+// step below in its place: it uses one global L0 instead of one per bar, a
+// single scatter pass and an L > 1e-14 cutoff, so it gives a different mesh.
+// No speedup of this file over NumPy or Numba was ever measured.
 
 #include <Eigen/Dense>
 #include <cmath>
@@ -18,13 +18,10 @@ using MatrixI = Eigen::MatrixXi;
 using RefMatrix = Eigen::Ref<const Matrix>;
 
 /**
- * distmesh2d_step: Single iteration of force-balance node placement (optimized)
+ * distmesh2d_step: Single iteration of force-balance node placement
  *
  * Computes truss forces from edge connectivity, applies force-based displacement.
- * ~2x faster than NumPy loop-based implementation due to:
- * - Vectorized norm + division via Eigen
- * - Single pass force aggregation (vs. two np.add.at calls)
- * - L0 precomputation (shared across all bars)
+ * Differs from the NumPy step (see the note at the top of this file).
  */
 void distmesh2d_step(
     const RefMatrix& p_in,

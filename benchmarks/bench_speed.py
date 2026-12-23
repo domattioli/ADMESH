@@ -22,10 +22,12 @@ Set ``ADMESH_BENCH_UNAVAILABLE=cpp,numba`` to make a path report ``unavailable``
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as _dt
 import json
 import os
 import platform
+import re
 import statistics
 import subprocess
 import sys
@@ -60,12 +62,12 @@ def _load_domain(name: str):
     from admesh.loaders import (_domain_from_polygon, load_domain_from_fort14,
                                 load_domain_from_json)
     if name == "WNAT":
-        return load_domain_from_fort14(str(WNAT_FILE)), str(WNAT_FILE)
+        return load_domain_from_fort14(str(WNAT_FILE)), str(WNAT_FILE.relative_to(REPO))
     if name == "ENPAC":
         env = os.environ.get("ADMESH_ENPAC_14")
         if env:
             return load_domain_from_fort14(env), env
-        return load_domain_from_json(str(ENPAC_JSON)), str(ENPAC_JSON)
+        return load_domain_from_json(str(ENPAC_JSON)), str(ENPAC_JSON.relative_to(REPO))
     if name == "TINY":
         sq = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=float)
         return _domain_from_polygon([sq]), "built-in unit square"
@@ -255,13 +257,20 @@ def _spawn(domain: str, path: str, runs: int, shares: bool):
         return rec, arr
 
 
+def _cpp_build_flags() -> str:
+    """Flags ``setup.py`` adds for the extension on Linux and macOS.
+
+    ``setup.py`` builds the extension that Python imports, not the optional
+    ``CMakeLists.txt``. A ``CFLAGS`` set at build time is not visible here.
+    """
+    if sys.platform == "win32":
+        return "/O2"
+    m = re.search(r"^UNIX_COMPILE_ARGS = (\[.*\])$",
+                  (REPO / "setup.py").read_text(), re.MULTILINE)
+    return " ".join(ast.literal_eval(m.group(1))) if m else "unknown"
+
+
 def _provenance() -> dict:
-    flags = "unknown"
-    cm = REPO / "src" / "admesh" / "_cpp" / "CMakeLists.txt"
-    if cm.exists():
-        for line in cm.read_text().splitlines():
-            if "target_compile_options" in line:
-                flags = line.split("PRIVATE", 1)[-1].strip(" )")
     try:
         import numba
         nb = numba.__version__
@@ -270,7 +279,7 @@ def _provenance() -> dict:
     return {
         "machine": f"{platform.platform()} {platform.machine()}",
         "python": platform.python_version(), "numpy": np.__version__,
-        "numba": nb, "cpp_build_flags": flags,
+        "numba": nb, "cpp_build_flags": _cpp_build_flags(),
         "date": _dt.date.today().isoformat(),
     }
 
