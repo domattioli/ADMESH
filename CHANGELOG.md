@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- #242: the browser app can draw a domain with islands by mouse, touch or keyboard, mesh it, and download `fort.14`, `.msh` or the domain as JSON.
+- #241, offline part: `admesh.description` builds a mesh and `fort.14` from a small, validated JSON description of a coastal shape. A caller can plug in a text provider; none is included. See `docs/domain-description.md`.
+
+### Changed meshes
+These fixes change some meshes. Each one has a named cause below.
+- Builds with the C++ extension now give the NumPy mesh (#247).
+- Domains with several separate parts, because the bounding box now covers every ring.
+- Polygon domains at large coordinates such as UTM. Near the origin, 165 of 178 compared meshes are identical or differ by round-off; the other 13 keep their node counts and quality.
+- `medial_method="octree"`. The default `triangulate()` path does not use it.
+
+### Fixed
+- #247: the compiled distmesh step is bit-identical to the NumPy step, so the mesh no longer depends on whether the extension was built. Bar indices out of range and wrong array shapes now raise an error.
+- Meshes at projected coordinates (UTM) no longer lose nodes or overlap. Fixed mode keeps every `Domain.pfix` point. A kept point can lower the minimum quality, so the default quality gate can now raise where it passed before.
+- The bounding box of a loaded domain covers every ring, not only the first.
+- `medial_method="octree"` sees every neighbouring cell, so narrow slanted channels are refined and cells no longer shrink below `h_min`. It no longer over-refines wide round or square domains.
+- `.msh` files keep boundary codes, open and land blocks, and node order.
+- `read_fort14` skips blank lines and accepts Fortran `D` exponents, as ADCIRC does.
+- `fort.14` domains accept clockwise elements.
+- Mesh files with text that is not UTF-8 load.
+- Every fixed-point table in a TOML domain file is used. An invalid domain file raises a `ValueError` that names the ring.
+- The registry token never follows a redirect. Transport failures raise the `RegistryError` types.
+- Browser app: downloads keep the name of the mesh on show, and the edge lengths of an example no longer carry over to another domain.
+
 ## [1.2.0] - 2026-12-10
 
 ### Fixed
