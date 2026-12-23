@@ -71,7 +71,7 @@ coords = [
     [-75.0, 30.0],
 ]
 
-# Fixed mesh vertices (optional; useful for re-entrant corners)
+# Fixed mesh vertices (optional, may be repeated; useful for re-entrant corners)
 [[domain.fixed_points]]
 coords = [[-85.0, 20.0], [-60.0, 40.0]]
 

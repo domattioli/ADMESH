@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import numpy as np
 
@@ -54,6 +54,46 @@ def _open_ring(ring: np.ndarray) -> np.ndarray:
     return ring.copy()
 
 
+def _coords(raw: object, what: str) -> np.ndarray:
+    """``raw`` from a domain file as an ``(M, 2)`` array of finite numbers."""
+    try:
+        pts = np.array(raw, dtype=np.float64)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what} must be a list of [x, y] number pairs") from None
+    if pts.ndim != 2 or pts.shape[1] != 2:
+        raise ValueError(f"{what} must have shape (M, 2), got {pts.shape}")
+    bad = np.flatnonzero(~np.isfinite(pts).all(axis=1))
+    if bad.size:
+        raise ValueError(
+            f"{what} coordinates must be finite, got {pts[bad[0]].tolist()} at point {bad[0]}"
+        )
+    return pts
+
+
+def _fixed_coords(raw: object, what: str) -> np.ndarray:
+    """Like :func:`_coords`; a single point may be given as ``[x, y]``."""
+    single = isinstance(raw, list) and len(raw) == 2 and not isinstance(raw[0], list)
+    return _coords([raw] if single else raw, what)
+
+
+def _require(valid: bool, message: str) -> None:
+    """Domain files are documented to raise ``ValueError`` for any bad content."""
+    if not valid:
+        raise ValueError(message)
+
+
+def _toml_coords(tables: Any, name: str) -> list[tuple[str, object]]:
+    """``(label, coords)`` of every ``[[domain.<name>]]`` table."""
+    form = f"[[domain.{name}]] table with a 'coords' list"
+    _require(isinstance(tables, list), f"domain.{name} must be a {form}")
+    out = []
+    for k, table in enumerate(tables):
+        what = f"domain.{name}[{k}]"
+        _require(isinstance(table, dict) and "coords" in table, f"{what} must be a {form}")
+        out.append((what, table["coords"]))
+    return out
+
+
 def _domain_from_polygon(
     rings: list[np.ndarray],
     *,
@@ -97,6 +137,8 @@ def _domain_from_polygon(
             bbox_floats = tuple(float(x) for x in bbox)
         except (TypeError, ValueError):
             raise ValueError(f"bbox values must be convertible to float, got {bbox}")
+        if not np.isfinite(bbox_floats).all():
+            raise ValueError(f"bbox values must be finite, got {bbox}")
         xmin, ymin, xmax, ymax = bbox_floats
         if xmin >= xmax:
             raise ValueError(f"bbox xmin ({xmin}) must be < xmax ({xmax})")
@@ -142,7 +184,7 @@ def load_domain_from_toml(path: str | Path) -> Domain:
         [[domain.rings]]  # Optional: interior islands
         coords = [[-0.25, -0.25], [0.25, -0.25], [0.25, 0.25], [-0.25, 0.25]]
 
-        [[domain.fixed_points]]  # Optional: pinned vertices
+        [[domain.fixed_points]]  # Optional: pinned vertices (may be repeated)
         coords = [[-1, -1], [1, 1]]
 
     Parameters
@@ -160,37 +202,23 @@ def load_domain_from_toml(path: str | Path) -> Domain:
     The declared ``bbox`` in the file, if present, overrides the bounding box
     computed from ring extent. Omit ``bbox`` to auto-compute.
     """
-    path = Path(path)
-    with open(path, "rb" if hasattr(tomllib, "load") else "r") as f:  # type: ignore[arg-type]
-        if hasattr(tomllib, "load"):
-            data = tomllib.load(f)  # type: ignore[attr-defined]
-        else:
-            data = tomllib.load(f)  # type: ignore[attr-defined]
+    # utf-8-sig: Windows editors may put a byte order mark in front.
+    data = tomllib.loads(Path(path).read_bytes().decode("utf-8-sig"))
 
     domain_spec = data.get("domain", {})
-    bbox_raw = domain_spec.get("bbox")
-    bbox = None
-    if bbox_raw:
-        if len(bbox_raw) != 4:
-            raise ValueError(f"TOML domain.bbox must be a 4-tuple; got {bbox_raw}")
-        bbox = tuple(float(x) for x in bbox_raw)  # type: ignore[arg-type]
+    _require(isinstance(domain_spec, dict), "TOML domain must be a [domain] table")
 
-    rings_raw = domain_spec.get("rings", [])
-    if not rings_raw:
+    rings = [_coords(c, what) for what, c in _toml_coords(domain_spec.get("rings", []), "rings")]
+    if not rings:
         raise ValueError("TOML domain.rings must contain at least one ring (outer boundary)")
 
-    rings = [np.array(r.get("coords", []), dtype=np.float64) for r in rings_raw]
-
-    fixed_points = None
-    fixed_raw = domain_spec.get("fixed_points")
-    if fixed_raw:
-        coords_list = [fp.get("coords") for fp in fixed_raw]
-        if coords_list and coords_list[0]:
-            fixed_points = np.array(coords_list[0], dtype=np.float64)
+    fixed = _toml_coords(domain_spec.get("fixed_points", []), "fixed_points")
+    pins = [_fixed_coords(c, what) for what, c in fixed if c]
+    fixed_points = np.vstack(pins) if pins else None
 
     # bbox intentionally recomputed from the land-boundary ring extent: the full
     # mesh-node extent includes open-ocean nodes outside the ring polygon (#205).
-    return _domain_from_polygon(rings, pfix=fixed_points, bbox=bbox)
+    return _domain_from_polygon(rings, pfix=fixed_points, bbox=domain_spec.get("bbox") or None)
 
 
 def _fort14_rings(mesh) -> list[np.ndarray]:
@@ -278,26 +306,15 @@ def load_domain_from_json(path: str | Path) -> Domain:
     The declared ``bbox`` in the file, if present, overrides the bounding box
     computed from ring extent. Omit ``bbox`` to auto-compute.
     """
-    path = Path(path)
-    with open(path) as f:
-        data = json.load(f)
-
-    bbox_raw = data.get("bbox")
-    bbox = None
-    if bbox_raw:
-        if len(bbox_raw) != 4:
-            raise ValueError(f"JSON bbox must be a 4-tuple; got {bbox_raw}")
-        bbox = tuple(float(x) for x in bbox_raw)  # type: ignore[arg-type]
+    data = json.loads(Path(path).read_bytes())  # bytes: UTF-8, with or without a BOM
+    _require(isinstance(data, dict), "JSON domain must be a JSON object")
 
     rings_raw = data.get("rings", [])
-    if not rings_raw:
+    if not isinstance(rings_raw, list) or not rings_raw:
         raise ValueError("JSON rings must contain at least one ring (outer boundary)")
+    rings = [_coords(r, f"rings[{k}]") for k, r in enumerate(rings_raw)]
 
-    rings = [np.array(r, dtype=np.float64) for r in rings_raw]
-
-    fixed_points = None
     fixed_raw = data.get("fixed_points")
-    if fixed_raw:
-        fixed_points = np.array(fixed_raw, dtype=np.float64)
+    fixed_points = _fixed_coords(fixed_raw, "fixed_points") if fixed_raw else None
 
-    return _domain_from_polygon(rings, pfix=fixed_points, bbox=bbox)
+    return _domain_from_polygon(rings, pfix=fixed_points, bbox=data.get("bbox") or None)
