@@ -196,12 +196,17 @@ def inside_triangles(
     simplices: np.ndarray,
     segments: np.ndarray,
     sdf: Callable[[np.ndarray], np.ndarray],
+    min_height: float = 0.0,
 ) -> np.ndarray:
     """Return the triangles of the regions that lie inside the domain.
 
     Regions are the connected sets of triangles reachable without crossing a
     constraint segment. Each region is classified once, by the signed distance
     at the centroid of its largest triangle (negative means inside).
+
+    A region whose largest triangle is no higher than ``min_height`` is always
+    outside. Such a region is the gap between a hull edge and ring nodes that
+    are collinear up to rounding; the sign of the distance there is noise.
     """
     p = np.asarray(points, dtype=np.float64)
     t = np.asarray(simplices, dtype=np.int64)
@@ -230,6 +235,8 @@ def inside_triangles(
     best[label[order]] = order
     cen = q[best].mean(axis=1)
     inside = np.asarray(sdf(cen), dtype=np.float64).reshape(-1) < 0.0
+    longest = np.linalg.norm(q[best] - np.roll(q[best], -1, axis=1), axis=2).max(axis=1)
+    inside &= 2.0 * area[best] > min_height * longest
     return t[inside[label]]
 
 
