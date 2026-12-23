@@ -6,13 +6,14 @@ compatible with ADMESH-Domains registry format.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 
-from admesh.api import Domain
+from admesh.api import Domain, Mesh
 
 __all__ = [
     "load_domain_from_toml",
@@ -195,6 +196,21 @@ def load_domain_from_toml(path: str | Path) -> Domain:
     return _domain_from_polygon(rings, pfix=fixed_points, bbox=bbox)
 
 
+def _counterclockwise(mesh: Mesh) -> Mesh:
+    """``mesh`` with every element counterclockwise, as ADCIRC requires.
+
+    The boundary walk follows edges in element direction. Where neighbours
+    turn in opposite directions it stops and the ring is lost.
+    """
+    a, b, c = (mesh.nodes[mesh.elements[:, k]] for k in range(3))
+    u, v = b - a, c - a
+    clockwise = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0] < 0.0
+    if not clockwise.any():
+        return mesh
+    elements = np.where(clockwise[:, None], mesh.elements[:, ::-1], mesh.elements)
+    return dataclasses.replace(mesh, elements=elements)
+
+
 def _fort14_rings(mesh) -> list[np.ndarray]:
     """Outer ring then hole rings of a fort.14 mesh.
 
@@ -235,7 +251,7 @@ def load_domain_from_fort14(path: str | Path) -> Domain:
     """
     from admesh.fort14 import read_fort14
 
-    mesh = read_fort14(path)
+    mesh = _counterclockwise(read_fort14(path))
     rings = _fort14_rings(mesh)
 
     if not rings:
