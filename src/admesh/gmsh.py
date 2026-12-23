@@ -35,9 +35,10 @@ import numpy as np
 
 from admesh.api import BoundarySegment, Mesh
 from admesh.boundary_types import BoundaryType
+from admesh.fort14 import _open_text
 
 if TYPE_CHECKING:
-    from typing import TextIO
+    from typing import BinaryIO, TextIO
 
 __all__ = ["GmshParseError", "read_msh", "write_msh", "LABEL_TO_BC"]
 
@@ -113,18 +114,6 @@ class _Cursor:
         return GmshParseError(self.line_no, expected, actual)
 
 
-def _open_text(
-    path: "str | os.PathLike[str] | TextIO",
-) -> tuple["Iterator[str]", "object | None"]:
-    if hasattr(path, "read"):
-        text = path.read()
-        if isinstance(text, bytes):
-            text = text.decode("utf-8")
-        return iter(text.splitlines()), None
-    fh = open(os.fspath(path), encoding="utf-8")
-    return (line.rstrip("\n") for line in fh), fh
-
-
 def _label_to_bc(label: str) -> tuple["BoundaryType | int", bool]:
     """Map a physical-group base label to (bc_type, is_open)."""
     if label in LABEL_TO_BC:
@@ -138,7 +127,7 @@ def _label_to_bc(label: str) -> tuple["BoundaryType | int", bool]:
     raise ValueError(f"unrecognized boundary physical-group label: {label!r}")
 
 
-def read_msh(path: "str | os.PathLike[str] | TextIO") -> Mesh:
+def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
     """Read a Gmsh ASCII v2.2 ``.msh`` file into a :class:`Mesh`.
 
     Triangles become ``Mesh.elements`` (0-based); dim-1 physical groups
@@ -147,8 +136,8 @@ def read_msh(path: "str | os.PathLike[str] | TextIO") -> Mesh:
 
     Parameters
     ----------
-    path : str | os.PathLike[str] | TextIO
-        Source ``.msh`` file path, or an already-open text stream.
+    path : str | os.PathLike[str] | TextIO | BinaryIO
+        Source ``.msh`` file path, or an already-open text or binary stream.
 
     Returns
     -------
@@ -237,8 +226,7 @@ def read_msh(path: "str | os.PathLike[str] | TextIO") -> Mesh:
 
         return _assemble_mesh(coords, tris, lines_by_tag, names, cursor)
     finally:
-        if handle is not None and hasattr(handle, "close"):
-            handle.close()
+        handle.close()
 
 
 def _assemble_mesh(coords, tris, lines_by_tag, names, cursor) -> Mesh:
