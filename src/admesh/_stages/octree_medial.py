@@ -40,6 +40,15 @@ def medial_leaves(grid: OctreeGrid, grad_thresh: float = 0.6) -> NDArray[np.bool
     The gradient at each interior leaf is estimated by least squares from its
     edge-adjacent neighbours on the variable-spacing leaf graph. A leaf is
     medial if it is interior (D < 0) and the estimated |∇D| < grad_thresh.
+
+    Leaves on the edge of the root box are skipped. They have no neighbour on
+    one side, and at a corner shared by domain and box the one-sided estimate
+    reads zero, which would refine every corner of an axis-aligned rectangle.
+
+    If the test finds no leaf, the deepest leaf is used. This happens for a disk
+    or a square centred on a cell corner, where the estimate at the four centre
+    leaves is 0.62 and 0.71. The centre of the largest inscribed circle is
+    always on the medial axis, so the axis is never empty.
     """
     leaves = grid.leaves
     D = np.array([lf.D for lf in leaves], dtype=np.float64)
@@ -51,20 +60,25 @@ def medial_leaves(grid: OctreeGrid, grad_thresh: float = 0.6) -> NDArray[np.bool
         if not interior[i]:
             continue
         nb = leaf.neighbors
-        if len(nb) < 2:
+        if len(nb) < 2 or None in leaf.neighbours.values():
             continue
         dp = xy[nb] - xy[i]          # (m, 2) neighbour offsets
         dd = D[nb] - D[i]            # (m,) distance differences
         # Least-squares gradient g: minimise || dp @ g - dd ||
         M = dp.T @ dp               # (2, 2)
         det = M[0, 0] * M[1, 1] - M[0, 1] * M[1, 0]
-        if abs(det) < 1e-12:        # collinear neighbours -> ill-posed, skip
+        # Collinear neighbours -> ill-posed, skip. det(M) scales with length**4,
+        # so compare it with trace(M)**2 to stay independent of the units.
+        if abs(det) < 1e-12 * (M[0, 0] + M[1, 1]) ** 2:
             continue
         rhs = dp.T @ dd
         gx = (M[1, 1] * rhs[0] - M[0, 1] * rhs[1]) / det
         gy = (-M[1, 0] * rhs[0] + M[0, 0] * rhs[1]) / det
         if np.hypot(gx, gy) < grad_thresh:
             mask[i] = True
+    if interior.any() and not mask.any():
+        # Equal depths differ by round-off, so take all leaves within 1e-9.
+        mask = D <= D.min() * (1.0 - 1e-9)
     return mask
 
 
@@ -73,7 +87,10 @@ def medial_distance(grid: OctreeGrid, medial_mask: NDArray[np.bool_]) -> NDArray
 
     Dijkstra over the leaf-adjacency graph with centre-to-centre edge weights
     (research.md R4 — generalises the uniform-grid distance transform to the
-    variable-spacing octree). Leaves with no path get a large finite value.
+    variable-spacing octree). Leaves with no path get a large finite value. If
+    there is no medial leaf at all, the distance is undefined everywhere and
+    every leaf gets the diagonal of the root box, so that a size field built
+    from it saturates at ``hmax`` instead of shrinking to ``|D| / R``.
     """
     n = len(grid.leaves)
     edges, spacing = leaf_graph(grid)
@@ -100,8 +117,12 @@ def medial_distance(grid: OctreeGrid, medial_mask: NDArray[np.bool_]) -> NDArray
                 heapq.heappush(heap, (nd, v))
     # Unreached leaves (disconnected): fall back to a large but finite value
     if np.isinf(dist).any():
-        finite_max = dist[np.isfinite(dist)].max() if np.isfinite(dist).any() else 0.0
-        dist[np.isinf(dist)] = finite_max
+        finite = np.isfinite(dist)
+        if finite.any():
+            fill = dist[finite].max()
+        else:
+            fill = float(np.linalg.norm(grid.root.max_corner - grid.root.min_corner))
+        dist[~finite] = fill
     return dist
 
 
