@@ -44,10 +44,10 @@ def test_a_domain_without_an_outline_is_checked_too() -> None:
 
 
 def test_the_place_is_given_in_the_coordinates_of_the_domain() -> None:
-    far = np.array(slit(0.01)) * 1000.0 + [500_000.0, 4_000_000.0]
-    (message,) = messages(Domain.from_polygon(far), h_max=160.0, boundary="free")
-    assert 500_800 < float(message.split("x=")[1].split(",")[0]) < 501_200
-    assert 4_000_000 < float(message.split(" y=")[1].split(". ")[0]) < 4_001_000
+    far = np.array(slit(0.01)) * 100.0 + [500_000.0, 4_000_000.0]
+    (message,) = messages(Domain.from_polygon(far), h_max=16.0, boundary="free")
+    assert 500_080 < float(message.split("x=")[1].split(",")[0]) < 500_120
+    assert 4_000_000 <= float(message.split(" y=")[1].split(". ")[0]) <= 4_000_100
 
 
 @pytest.mark.parametrize("h_max", [0.06, 0.12, 0.25])

@@ -17,16 +17,15 @@ _HALVINGS = 11
 
 
 def bridging_edges(nodes: np.ndarray, elements: np.ndarray, sdf: Callable) -> np.ndarray:
-    """Return the interior edges that reach across a gap, as a ``(K, 2)`` array of node ids.
+    """Return the edges that reach across a gap, as a ``(K, 2)`` array of node ids.
 
     Such an edge leaves the domain and comes back in on the opposite side of the
     gap, where the boundary faces the other way. An edge that only cuts a corner
-    comes back in over a side that is turned less than 120 degrees and does not
-    count. Edges on the rim of the mesh do not count either.
+    or a curve comes back in over a side that is turned less than 120 degrees and
+    does not count.
     """
     edges = np.sort(np.concatenate([elements[:, [0, 1]], elements[:, [1, 2]], elements[:, [2, 0]]]), axis=1)
-    edges, count = np.unique(edges, axis=0, return_counts=True)
-    edges = edges[count > 1]
+    edges = np.unique(edges, axis=0)
     a, b = nodes[edges[:, 0]], nodes[edges[:, 1]]
     length = np.hypot(*(b - a).T)
 

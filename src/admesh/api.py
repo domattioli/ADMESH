@@ -1428,6 +1428,7 @@ def triangulate(
     channel_refine: bool | None = None,
     simplify: float | None = None,
     gradation: float | None = None,
+    balance_valence: bool = False,
 ) -> Mesh:
     """Generate a triangular mesh on ``domain``.
 
@@ -1523,6 +1524,13 @@ def triangulate(
         which ``None`` (default) leaves as they are, and replaces the 0.2 that
         ``channel_refine`` and ``background='octree'`` use by default. It has
         no effect on a uniform size.
+    balance_valence : bool
+        If true, edges of the finished mesh are flipped and the nodes around
+        them moved, so that more interior nodes have six triangles
+        (:func:`admesh.balance_valence_triangles` with ``relax=True``). The
+        smallest quality does not get worse. Nodes on the boundary and
+        ``Domain.pfix`` stay in place. The solver does not run again after
+        that, so it cannot flip the edges back. Default False.
     boundary : {'fixed', 'free', 'slide'}
         Boundary node treatment (API layer, not a MATLAB port). ``'fixed'``
         (default) relaxes boundary nodes along each polygon ring with a 1D
@@ -2057,6 +2065,19 @@ def triangulate(
         raise _too_coarse(h0, initial_points is not None)
     if ring_nodes is None:
         _warn_free_boundary(nodes, elements, _sdf, port_domain.bbox, _origin)
+    if balance_valence:
+        from scipy.spatial import cKDTree
+
+        from admesh.valence import BalanceConfig, balance_valence_triangles
+
+        _kept: np.ndarray = np.empty(0, dtype=np.int64)
+        if pfix.size:
+            _far, _near = cKDTree(nodes).query(pfix)
+            _kept = _near[_far <= 1e-9 * _bbox_diag(port_domain.bbox)]
+        _balanced = balance_valence_triangles(
+            Mesh(nodes=nodes, elements=elements), BalanceConfig(relax=True, fixed_nodes=_kept)
+        ).mesh
+        nodes, elements = _balanced.nodes, _balanced.elements
 
     min_q, mean_q, q_per = mesh_quality(nodes, elements)
     if min_q < gate_min:

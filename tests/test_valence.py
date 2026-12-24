@@ -23,6 +23,10 @@ from admesh.valence import (
 )
 
 
+#: Allows flips that make bad triangles, so that these tests reach the other guards.
+LOW_GATE = BalanceConfig(quality_gate=0.05)
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -122,42 +126,42 @@ class TestComputeValence:
 class TestBalanceValenceTriangles:
     def test_returns_balance_result(self):
         mesh = _make_grid_mesh()
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert isinstance(result, BalanceResult)
 
     def test_node_positions_unchanged(self):
         mesh = _make_grid_mesh()
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         np.testing.assert_array_equal(result.mesh.nodes, mesh.nodes)
 
     def test_improves_overvalenced_center(self):
         """Fan-mesh center (valence=8) should be reduced toward 6."""
         mesh = _make_fan_mesh()
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         val_after = compute_valence(result.mesh.elements)
         assert val_after[0] < 8
 
     def test_pct_at_ideal_improves_on_fan(self):
         mesh = _make_fan_mesh()
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.stats_after.pct_at_ideal >= result.stats_before.pct_at_ideal
 
     def test_element_count_preserved(self):
         """Edge flipping never creates or removes triangles."""
         mesh = _make_fan_mesh()
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.mesh.n_elements == mesh.n_elements
 
     def test_edges_flipped_positive_on_fan(self):
         """The over-valenced fan mesh should trigger at least one flip."""
         mesh = _make_fan_mesh()
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.edges_flipped >= 1
 
     def test_boundary_nodes_mask_respected(self):
         """With perimeter as boundary, those nodes are excluded from improvement metric."""
         mesh = _make_grid_mesh(with_boundary=True)
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         # Boundary node positions must be identical
         bnd_ids = mesh.boundaries[0].node_ids
         np.testing.assert_array_equal(
@@ -170,7 +174,7 @@ class TestBalanceValenceTriangles:
         nodes = np.array([[0, 0], [1, 0], [0.5, s]], dtype=np.float64)
         elems = np.array([[0, 1, 2]], dtype=np.int64)
         mesh = Mesh(nodes=nodes, elements=elems)
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.edges_flipped == 0
         assert result.converged
 
@@ -190,7 +194,7 @@ class TestBalanceValenceTriangles:
     def test_output_mesh_quality_populated(self):
         """The returned mesh should have a quality array."""
         mesh = _make_fan_mesh()
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.mesh.quality is not None
         assert len(result.mesh.quality) == mesh.n_elements
 
@@ -245,7 +249,7 @@ def _make_valence3_mesh(tip: tuple[float, float]) -> Mesh:
 class TestFlipsKeepMeshValid:
     def test_flip_keeps_counter_clockwise_order(self):
         mesh = _make_valence3_mesh(tip=(4.0, 4.0))
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.edges_flipped == 1  # a legal flip must still happen
         assert compute_valence(result.mesh.elements)[4] == 4
         assert (_signed_areas(result.mesh) > 0).all()
@@ -255,7 +259,7 @@ class TestFlipsKeepMeshValid:
         """Segment 3-4 passes outside node 1, so the flip would overlap."""
         mesh = _make_valence3_mesh(tip=(7.0, -2.0))
         assert (_signed_areas(mesh) > 0).all()
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.edges_flipped == 0
         np.testing.assert_array_equal(result.mesh.elements, mesh.elements)
 
@@ -274,7 +278,7 @@ class TestFlipsKeepMeshValid:
             dtype=np.int64,
         )
         mesh = Mesh(nodes=nodes, elements=elements)
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert (_signed_areas(result.mesh) > 0).all()
         _assert_same_region(mesh, result.mesh)
 
@@ -289,15 +293,10 @@ class TestFlipsKeepMeshValid:
             [[-1, 0], [1, 0], [0, -1], [0, 1], [0, -2], [0, 2]], dtype=np.float64
         )
         elements = np.array([[2, 3, 0], [3, 2, 1], [4, 5, 0], [5, 4, 1]], dtype=np.int64)
-        seg = BoundarySegment(
-            node_ids=np.array([2, 3, 4, 5], dtype=np.int64),
-            bc_type=BoundaryType.MAINLAND,
-            is_open=False,
-        )
-        mesh = Mesh(nodes=nodes, elements=elements, boundaries=(seg,))
+        mesh = Mesh(nodes=nodes, elements=elements)
         # Nodes 0 and 1 lie on the rim. Count them as interior: that makes both flips wanted.
         monkeypatch.setattr("admesh.valence._boundary_mask", lambda m: np.arange(m.n_nodes) > 1)
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.edges_flipped == 1
         assert _edge_counts(result.mesh)[(0, 1)] == 2
         assert (_signed_areas(result.mesh) > 0).all()
@@ -360,7 +359,7 @@ class TestFlipsKeepMeshValid:
             elements=base.elements[:, ::-1].copy(),
             boundaries=base.boundaries,
         )
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.edges_flipped == 1
         assert (_signed_areas(result.mesh) < 0).all()
 
@@ -370,7 +369,7 @@ class TestFlipsKeepMeshValid:
         elements = base.elements.copy()
         elements[3] = elements[3, ::-1]
         mesh = Mesh(nodes=base.nodes, elements=elements, boundaries=base.boundaries)
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.edges_flipped == 0
         np.testing.assert_array_equal(result.mesh.elements, elements)
 
@@ -378,7 +377,7 @@ class TestFlipsKeepMeshValid:
         """Block_O (2811 nodes): flips happen and every triangle stays valid."""
         path = Path(__file__).parent / "fixtures" / "meshes" / "Block_O.14"
         mesh = admesh.read_fort14(path)
-        result = balance_valence_triangles(mesh)
+        result = balance_valence_triangles(mesh, LOW_GATE)
         assert result.edges_flipped > 0
         assert result.stats_after.pct_at_ideal > result.stats_before.pct_at_ideal
         assert (_signed_areas(result.mesh) > 0).all()
@@ -393,7 +392,7 @@ def test_unused_last_node():
         elements=base.elements,
         boundaries=base.boundaries,
     )
-    result = balance_valence_triangles(mesh)
+    result = balance_valence_triangles(mesh, LOW_GATE)
     np.testing.assert_array_equal(
         result.mesh.elements, balance_valence_triangles(base).mesh.elements
     )
@@ -447,5 +446,5 @@ def test_rim_nodes_are_not_interior_even_if_no_segment_names_them(named):
     on_rim = np.unique([edge for edge, n in _edge_counts(mesh).items() if n == 1])
 
     assert f"Interior nodes : {mesh.n_nodes - len(on_rim)}\n" in get_valence_report(mesh)
-    result = balance_valence_triangles(mesh)
+    result = balance_valence_triangles(mesh, LOW_GATE)
     assert result.stats_before.min_val >= 4  # a corner of the grid has 1 or 2 triangles

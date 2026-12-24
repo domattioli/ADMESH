@@ -170,6 +170,12 @@ print(f"Flipped {result.edges_flipped} edges in {result.iterations} passes")
 print(f"Interior valence after: mean={result.stats_after.mean_val:.2f}")
 ```
 
+No flip lowers the smallest quality of the mesh. With
+`BalanceConfig(relax=True)` the nodes around a flipped edge move as well, which
+allows more flips; boundary nodes stay in place. `triangulate(...,
+balance_valence=True)` does the same to a mesh as it is generated. Both work on
+the finished mesh, because the solver would undo the flips.
+
 See [`BalanceConfig`](api/valence.md) for tuning the target.
 
 ## Visualization
