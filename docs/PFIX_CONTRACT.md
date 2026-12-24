@@ -22,7 +22,7 @@ assert (mesh.nodes == (1.0, 0.5)).all(axis=1).any()
 - With `boundary="free"` the solver can also leave out a point that is much closer than the element size to the boundary or to another fixed point. With `boundary="fixed"` it keeps every one.
 - The place of a fixed point in `mesh.nodes` is not defined. Find it by its coordinates.
 - Two fixed points much closer than the element size, or one close to the boundary, make thin triangles. The quality gate can then raise; pass `quality_gate=None` to accept them.
-- Depths are not part of the contract. Set them on the mesh.
+- `pfix` holds coordinates only. If `Domain.bathymetry` is set, a fixed point gets its depth from there, like every node.
 
 With `boundary="fixed"`, the default, all vertices of the outline and of the islands are fixed points as well.
 

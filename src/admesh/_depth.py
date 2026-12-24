@@ -46,7 +46,7 @@ def mesh_interpolator(
         t = (a[:, 0] * w[:, 1] - a[:, 1] * w[:, 0]) / area[found]
         weights = np.clip(np.column_stack([1.0 - s - t, s, t]), 0.0, None)
         weights /= weights.sum(axis=1, keepdims=True)
-        at = np.where(weights > 0.0, values[tris[found]], 0.0)  # a corner without weight may be NaN
+        at = np.where(weights > 1e-12, values[tris[found]], 0.0)  # a corner without weight but for rounding may be NaN
         return np.sum(weights * at, axis=1)
 
     return interpolate

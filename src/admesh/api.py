@@ -184,7 +184,7 @@ def _check_node_ids(mesh: Mesh, where: str) -> None:
 def _warn_caller(message: str) -> None:
     """Give a ``UserWarning`` at the line outside ADMESH that led here."""
     level, frame = 2, sys._getframe(1)
-    while frame.f_back is not None and frame.f_globals.get("__name__", "").split(".")[0] == "admesh":
+    while frame.f_back is not None and str(frame.f_globals.get("__name__")).split(".")[0] == "admesh":
         level, frame = level + 1, frame.f_back
     warnings.warn(message, UserWarning, stacklevel=level)
 
@@ -869,23 +869,20 @@ def mesh_boundaries(nodes: np.ndarray, elements: np.ndarray) -> tuple[BoundarySe
     Raises
     ------
     ValueError
-        If the boundary edges do not form closed rings, because triangles are
-        listed twice or lie on top of each other.
+        If a triangle is listed twice, or more than two triangles share an edge.
     """
     from admesh.loaders import _counterclockwise
 
     mesh = _counterclockwise(
         Mesh(nodes=np.asarray(nodes, dtype=np.float64), elements=np.asarray(elements, dtype=np.int64))
     )
-    rings = _derive_boundary_segments(mesh.elements, mesh.nodes)
-    pairs = np.sort(np.concatenate([mesh.elements[:, k] for k in ([0, 1], [1, 2], [2, 0])]), axis=1)
-    count = np.unique(pairs, axis=0, return_counts=True)[1]
-    if (count > 2).any() or sum(len(ring.node_ids) for ring in rings) != (count == 1).sum():
-        raise ValueError(
-            "mesh_boundaries: the boundary edges do not form closed rings; "
-            "some triangles are listed twice or lie on top of each other"
-        )
-    return _coast_and_islands(rings, mesh.nodes)
+    triangles = np.sort(mesh.elements, axis=1)
+    edges = np.concatenate([triangles[:, k] for k in ([0, 1], [1, 2], [0, 2])])
+    if len(np.unique(triangles, axis=0)) < len(triangles):
+        raise ValueError("mesh_boundaries: a triangle is listed twice")
+    if len(edges) and np.unique(edges, axis=0, return_counts=True)[1].max() > 2:
+        raise ValueError("mesh_boundaries: more than two triangles share an edge, so the boundary is not defined")
+    return _coast_and_islands(_derive_boundary_segments(mesh.elements, mesh.nodes), mesh.nodes)
 
 
 def _coast_and_islands(
@@ -1428,6 +1425,12 @@ def _keep_nested(old: list[np.ndarray], new: list[np.ndarray], which: list[int],
     return new
 
 
+def _solves_free(domain: Domain, boundary: str) -> bool:
+    """Whether the solver has only the distance function to keep nodes on the boundary."""
+    outline = (getattr(domain, name, None) for name in ("pts", "boundary_polygon"))
+    return boundary == "free" or all(ring is None for ring in outline)
+
+
 def _translate_domain(domain: Domain, origin: np.ndarray, exact: bool = False) -> Domain:
     """Copy of an API or port ``Domain`` with its coordinates relative to ``origin``.
 
@@ -1779,7 +1782,7 @@ def triangulate(
         _h_ref = min(_h_ref, float(h_min))
     _origin = _local_origin(domain.bbox, _h_ref)
     if _origin is not None:
-        domain = _translate_domain(domain, _origin, exact=boundary == "free")
+        domain = _translate_domain(domain, _origin, exact=_solves_free(domain, boundary))
         if size_field is not None:
             size_field = _translated(size_field, _origin)
         user_contribs = tuple(_translated(f, _origin) for f in user_contribs)
@@ -2034,7 +2037,7 @@ def triangulate(
                 _origin = _local_origin(port_domain.bbox, h0)
                 if _origin is not None:
                     fh = _translated(fh, _origin)
-                    _free = boundary == "free"
+                    _free = _solves_free(domain, boundary)
                     domain = _translate_domain(domain, _origin, exact=_free)
                     port_domain = _translate_domain(port_domain, _origin, exact=_free)  # type: ignore[assignment]
                     pfix = pfix - _origin if pfix.size else pfix

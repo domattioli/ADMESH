@@ -12,10 +12,13 @@ from typing import Callable
 
 import numpy as np
 
-from admesh._fast_sdf import polygon_of
+from admesh._fast_sdf import fast_sdf, polygon_of
 
 #: Halvings of an edge before the search gives up: gaps down to 1/4096 of it are seen.
 _HALVINGS = 11
+#: Samples of an edge that lies on the boundary, for a polygon and for any other
+#: distance function, which may be slow: gaps down to 1/512 and 1/128 of it are seen.
+_SAMPLES = 512, 128
 
 
 def bridging_edges(nodes: np.ndarray, elements: np.ndarray, sdf: Callable) -> np.ndarray:
@@ -26,6 +29,10 @@ def bridging_edges(nodes: np.ndarray, elements: np.ndarray, sdf: Callable) -> np
     or a curve comes back in over a side that is turned less than 120 degrees and
     does not count.
     """
+    polygon = polygon_of(sdf)
+    samples = _SAMPLES[polygon is None]
+    if polygon is not None:  # many points are asked for, and this one is quick
+        sdf = fast_sdf(polygon.rings)
     edges = np.sort(np.concatenate([elements[:, [0, 1]], elements[:, [1, 2]], elements[:, [2, 0]]]), axis=1)
     edges = np.unique(edges, axis=0)
     a, b = nodes[edges[:, 0]], nodes[edges[:, 1]]
@@ -38,12 +45,14 @@ def bridging_edges(nodes: np.ndarray, elements: np.ndarray, sdf: Callable) -> np
     # Pieces of edges, by midpoint. The distance d at the midpoint clears the
     # piece when it is at least half as long. Otherwise look at both halves.
     outside = np.full(len(edges), np.nan)  # place on the edge that is out of the domain
-    # An edge on a straight piece of the boundary crosses no gap, and none of its pieces ever clears.
-    every = np.arange(len(edges))
-    on_boundary = np.ones(len(edges), dtype=bool)
-    for at in (0.21, 0.5, 0.83):
-        on_boundary &= np.abs(dist(every, np.full(len(edges), at))) <= 1e-6 * length
-    edge = np.flatnonzero(~on_boundary)
+    # No piece of an edge on the straight boundary ever clears. Such an edge is
+    # sampled instead: it may still cross the foot of a thin spit of land.
+    on_boundary = np.arange(len(edges))
+    for places in (np.array([0.21, 0.5, 0.83]), (np.arange(samples) + 0.5) / samples):
+        d = dist(np.repeat(on_boundary, len(places)), np.tile(places, len(on_boundary)))
+        flat = np.abs(d).reshape(-1, len(places)) <= 1e-6 * length[on_boundary, None]
+        on_boundary = on_boundary[flat.all(axis=1)]
+    edge = np.setdiff1d(np.arange(len(edges)), on_boundary)
     mid, half = np.full(len(edge), 0.5), 0.5
     for _ in range(_HALVINGS + 1):
         if not edge.size:

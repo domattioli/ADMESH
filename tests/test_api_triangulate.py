@@ -8,6 +8,7 @@ at least one segment labelled with a ``BoundaryType``.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import replace
 
 import numpy as np
@@ -398,6 +399,39 @@ def test_free_boundary_nodes_sit_on_the_outline_far_from_the_origin(shift, size_
     outside = near.sdf(mesh.nodes - np.array(shift))
     assert outside.max() < 1e-7  # 4e-9 is the spacing of floats there
     assert abs(mesh.n_nodes - admesh.triangulate(near, **call).n_nodes) < 10
+
+
+@pytest.mark.parametrize("boundary", ["fixed", "free"])
+@pytest.mark.parametrize("size, h_max, sizes", [
+    (1.0, 0.1, None),
+    (1.0, 0.1, lambda p: np.full(len(p), 0.08)),
+    (8.0, 150.0, lambda p: np.full(len(p), 0.4)),  # moves to a local origin late
+], ids=["uniform", "size field", "late"])
+@pytest.mark.filterwarnings("ignore:.*falling back to free boundary")
+def test_a_domain_from_a_mesh_keeps_its_outline_far_from_the_origin(size, h_max, sizes, boundary) -> None:
+    """It has no outline, so the solver has the distance only, also with ``boundary="fixed"``."""
+    ring, shift = np.array([(0, 0), (1, 0), (1.3, 0.7), (0.6, 1.2), (0, 1)]) * size, (0.0, 4.2e6)
+    near = admesh.triangulate(admesh.Domain.from_polygon(ring), h_max=0.3 * size, quality_gate=None)
+    far = dataclasses.replace(near, nodes=near.nodes + shift)
+    mesh = admesh.triangulate(admesh.Domain.from_mesh(far), h_max=h_max, size_field=sizes, boundary=boundary,
+                              quality_gate=None)
+    assert admesh.Domain.from_mesh(near).sdf(mesh.nodes - np.array(shift)).max() < 1e-7 * size
+
+
+def test_the_distance_to_a_polygon_survives_two_moves() -> None:
+    from admesh._fast_sdf import polygon_of
+    from admesh.api import _translate_domain
+
+    ring = np.array([(0, 0), (1, 0), (1.3, 0.7), (0.6, 1.2), (0, 1)])
+    first, second = np.array([5.0e5, 4.2e6]), np.array([0.25, -0.5])
+    points = np.random.default_rng(0).uniform(-0.5, 1.5, (200, 2))
+    truth = admesh.Domain.from_polygon(ring).sdf(points)
+    for exact in (False, True):
+        moved = _translate_domain(admesh.Domain.from_polygon(ring + first), first, exact=exact)
+        np.testing.assert_allclose(polygon_of(moved.sdf).rings[0], ring, atol=2e-9)
+        moved = _translate_domain(moved, second, exact=True)
+        np.testing.assert_allclose(moved.sdf(points - second), truth, atol=2e-9)
+        np.testing.assert_allclose(polygon_of(moved.sdf).rings[0], ring - second, atol=2e-9)
 
 
 @pytest.mark.parametrize("boundary", ["fixed", "free"])

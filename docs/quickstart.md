@@ -86,13 +86,13 @@ import numpy as np
 domain = admesh.Domain.from_polygon([(0, 0), (6000, 0), (6000, 4000), (0, 4000)])
 
 def refine_near_inlet(points):
-    """Tighten edges within 500 m of the inlet at x=1500."""
-    return 50.0 + 0.2 * np.abs(points[:, 0] - 1500.0)
+    """Tighten edges near the inlet at x=1500, down to 50 m."""
+    return np.clip(50.0 + 0.2 * np.abs(points[:, 0] - 1500.0), 20.0, 500.0)
 
 def refine_near_island(points):
     """Tighten edges within 100 m of a circular island at (3000, 2000)."""
     d = np.linalg.norm(points - np.array([3000.0, 2000.0]), axis=1)
-    return 20.0 + 0.5 * np.clip(d - 100.0, 0.0, None)
+    return np.clip(20.0 + 0.5 * (d - 100.0), 20.0, 500.0)
 
 mesh = admesh.triangulate(
     domain,

@@ -116,6 +116,9 @@ def test_a_depth_that_is_not_a_number_is_reported(tmp_path) -> None:
         with pytest.warns(UserWarning, match="not a finite number") as caught:
             write(tmp_path / "mesh")
         assert caught[0].filename == __file__
+    # Code without a module name: Python itself drops the warning, but the file is written.
+    exec("write(path)", {"__name__": None, "write": mesh.to_fort14, "path": tmp_path / "other"})
+    assert (tmp_path / "other").exists()
 
 
 def test_the_depth_of_a_source_mesh_works_in_build_h() -> None:
@@ -161,8 +164,15 @@ def test_a_missing_depth_stays_at_its_node() -> None:
     mesh = _source()
     depth = mesh.bathymetry.copy()
     depth[[3, 40]] = np.nan
-    values = mesh_interpolator(mesh.nodes, mesh.elements, depth)(mesh.nodes)
-    np.testing.assert_allclose(values, depth, atol=1e-9)
+    at = mesh_interpolator(mesh.nodes, mesh.elements, depth)
+    np.testing.assert_allclose(at(mesh.nodes), depth, atol=1e-9)
+    # The points of the edge opposite a node have no part of it, but for rounding.
+    whole = [t for t in mesh.elements if 3 in t]
+    for t in whole:
+        i, j = (k for k in t if k != 3)
+        if np.isfinite(depth[[i, j]]).all():
+            points = np.linspace(mesh.nodes[i], mesh.nodes[j], 40)
+            np.testing.assert_allclose(at(points), _plane(points), atol=1e-9)
 
 
 @pytest.mark.parametrize("offset", [(0.0, 0.0), (5e5, 4.2e6), (-94.0, 29.0)])

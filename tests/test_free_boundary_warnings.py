@@ -39,6 +39,30 @@ def test_triangles_across_a_thin_wall_warn(width: float, h_max: float) -> None:
     assert not any(GAP in m for m in messages(domain, h_max=h_max, boundary="fixed"))
 
 
+@pytest.mark.parametrize("width", [0.002, 0.004, 0.01])
+def test_a_spit_shorter_than_an_element_warns(width: float) -> None:
+    """The coast edge at its foot lies on the boundary except for the width of the spit."""
+    seen = 0
+    for x in np.linspace(0.4, 1.6, 7):
+        spit = [(x - width / 2, 0), (x - width / 2, 0.212), (x + width / 2, 0.212), (x + width / 2, 0)]
+        domain = Domain.from_polygon([(0, 0), *spit, (2, 0), (2, 1), (0, 1)])
+        seen += any(GAP in m for m in messages(domain, h_max=0.329, boundary="free"))
+    assert seen >= 6  # a node may lie on the foot, and the mesh then goes round the spit
+
+
+def test_the_foot_of_a_thin_spit_is_found_on_an_edge_along_the_coast() -> None:
+    """One triangle whose lower edge crosses a spit much thinner than its length."""
+    from admesh._free_boundary import bridging_edges
+
+    nodes, triangle = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, 0.9]]), np.array([[0, 1, 2]])
+    for x in (0.1, 0.36, 0.642, 0.9):
+        for width, polygon in ((1 / 300, True), (1 / 100, False)):
+            spit = [(x, 0), (x, 0.02), (x + width, 0.02), (x + width, 0)]
+            known = Domain.from_polygon([(-1, 0), *spit, (2, 0), (2, 1), (-1, 1)]).sdf
+            sdf = known if polygon else lambda p, known=known: known(p)
+            assert bridging_edges(nodes, triangle, sdf).tolist() == [[0, 1]]
+
+
 def test_a_domain_without_an_outline_is_checked_too() -> None:
     sdf = Domain.from_polygon(slit(0.01)).sdf
     found = messages(Domain(sdf=sdf, bbox=(0, 0, 2, 1)), h_max=0.16, boundary="free")
@@ -85,18 +109,21 @@ def test_a_narrow_channel_is_measured_exactly_and_quickly(width: float) -> None:
 
 
 def test_edges_on_the_boundary_are_not_searched() -> None:
+    """Half of the nodes lie on the boundary here. The search must cost less than the solver."""
     from admesh._free_boundary import bridging_edges
 
     domain = Domain.from_polygon([(0, 0), (1, 0), (1, 0.01), (0, 0.01)])
-    mesh = admesh.triangulate(domain, h_max=0.005, boundary="free", quality_gate=None)
     asked = []
 
     def sdf(p):
         asked.append(len(p))
         return domain.sdf(p)
 
+    mesh = admesh.triangulate(Domain(sdf=sdf, bbox=domain.bbox), h_max=0.005, boundary="free", quality_gate=None)
+    everything = sum(asked)
+    asked.clear()
     assert len(bridging_edges(mesh.nodes, mesh.elements, sdf)) == 0
-    assert sum(asked) < 40 * mesh.n_elements
+    assert sum(asked) < 0.5 * everything  # which includes one search
 
 
 @pytest.mark.parametrize("rings, area", [

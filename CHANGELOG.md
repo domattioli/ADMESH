@@ -30,7 +30,7 @@ All notable changes to this project will be documented in this file.
 - `simplify` also moves the boundary that the solver works with to the thinned rings. Meshes made with `simplify` change slightly.
 
 ### Added
-- `admesh.mesh_boundaries(nodes, elements)` returns the closed boundary rings of any triangle mesh with their ADCIRC codes: coast 0, island 1.
+- `admesh.mesh_boundaries(nodes, elements)` returns the closed boundary rings of a triangle mesh with their ADCIRC codes: coast 0, island 1. A triangle that is listed twice, or an edge with more than two triangles, raises a `ValueError`.
 - `admesh.viz.to_chilmesh` passes on depths and boundary segments. The `viz` extra accepts CHILmesh 2.
 - `Domain.from_polygon(rings)` builds a domain from coordinates in memory: the outline first, then one ring per island. It takes optional `pfix` and `bbox`.
 - `triangulate(gradation=...)` limits how fast element sizes grow. With `gradation=0.1` they change by at most 0.1 over a distance of 1. It acts on `size_field`, `user_contribs` and `medial_method`, and replaces the 0.2 that `channel_refine` and `background="octree"` use. On a box whose size jumps from 0.04 to 0.2, the minimum quality is 0.71 with `gradation=0.2` and 0.09 without. The default changes nothing.
@@ -44,7 +44,7 @@ All notable changes to this project will be documented in this file.
 These fixes change some meshes. Each one has a named cause below.
 - Builds with the C++ extension now give the NumPy mesh (#247).
 - Domains with several separate parts, because the bounding box now covers every ring.
-- Polygon domains at large coordinates such as UTM. Near the origin, 165 of 178 compared meshes are identical or differ by round-off; the other 13 keep their node counts and quality.
+- Domains at large coordinates such as UTM. Near the origin, 165 of 178 compared meshes are identical or differ by round-off; the other 13 keep their node counts and quality.
 - `medial_method="octree"`. The default `triangulate()` path does not use it.
 - Calls with a `size_field` or `user_contribs` finer than `h_max`, with `h_min` but no `h_max`, or with `medial_method` but no `h_max`.
 - Meshes made with `build_h`, which includes `triangulate(channel_refine=True, boundary="free")`, and `triangulate(medial_method="grid")` on shapes without a medial axis, such as a disk.
@@ -62,7 +62,7 @@ These fixes change some meshes. Each one has a named cause below.
   - Set the environment variable `ADMESH_ACCEL=0` to run the reference solver loop instead.
 
 ### Fixed
-- `limit_gradient` no longer takes minutes when a small size lies in a large box: a 0.05 wide spot in a 10 x 10 box took 90 s and takes 1 s. `channel_refine` with a free boundary, `background="octree"` and `gradation` use it.
+- `limit_gradient` no longer takes minutes when a small size lies in a large box: a 0.05 wide spot in a 10 x 10 box took 90 s and takes 1 s. `channel_refine`, `background="octree"` and `gradation` use it. Meshes made with `channel_refine` change slightly: one channel went from 425 to 419 nodes.
 - The codes and the number of boundary rings no longer depend on the numbering of the nodes where rings touch at a single node.
 - `simplify` larger than an island no longer ends in an error about the element size, on domains made from polygons. An island behind a cape that `simplify` cuts off is dropped with a warning.
 - `size_field` and `user_contribs` finer than `h_max` are honoured. Before, the elements were 1.5 to 2.9 times as large as asked for. `h_min` alone no longer refines only the boundary. `medial_method` without `h_max` works in any unit. Invalid sizes (NaN, infinite, zero or negative) are replaced with a warning. If the smallest size needs too much memory, a larger one is used and a warning names both.
@@ -82,7 +82,7 @@ These fixes change some meshes. Each one has a named cause below.
 - `compose_size_field` and `user_contribs`: a `combine` function other than the minimum no longer gets a list with infinity in it when there is no built-in field, so `np.maximum.reduce` works. An invalid value without `hmin` or `hmax` becomes infinity ("no limit here"), not 1.0. Each contribution warns once, not at every solver step.
 - An `h_max` too large for the domain no longer ends in a Qhull or NumPy error. With `boundary="fixed"` the corners of the outline give a coarse mesh. `boundary="free"` raises a `ValueError` that says so.
 - `medial_method="vdt"`: the result no longer depends on the unit of length (channels in degrees were not refined), and a round basin smaller than the coarsest feature width is refined. It got elements about 3 times too large. Channels between 1.2 and 2 grid cells wide (0.3 to 0.5 times `h_max`) are refined as well; most of them were missed. Narrower ones can still keep coarse spots.
-- `boundary="free"` far from the origin: nodes sit on the outline. On a domain of size 1 at UTM coordinates they were up to 1 % of an element outside, further out up to a whole element.
+- `boundary="free"` far from the origin, and any domain without an outline, such as `Domain.from_mesh`: nodes sit on the outline. On a domain of size 1 at UTM coordinates they were up to 1 % of an element outside, further out up to a whole element.
 - `octree_size_field`: NaN from the oracle in one place no longer makes every size NaN.
 - An `on_iter` callback that writes into its arrays no longer changes the mesh.
 - `Mesh.equals` treats two depths that are both NaN as equal.

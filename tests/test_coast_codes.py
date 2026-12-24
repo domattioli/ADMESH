@@ -414,9 +414,16 @@ def test_mesh_boundaries_labels_a_mesh_as_triangulate_does() -> None:
 
 def test_mesh_boundaries_refuses_triangles_on_top_of_each_other() -> None:
     mesh = _bay()
-    on_coast = next(t for t in mesh.elements if np.isin(t, mesh.boundaries[0].node_ids).sum() == 2)
-    with pytest.raises(ValueError, match="do not form closed rings"):
-        admesh.mesh_boundaries(mesh.nodes, np.vstack([mesh.elements, on_coast]))
+    for twice in (mesh.elements[0], mesh.elements[0][::-1], np.roll(mesh.elements[-1], 1)):
+        with pytest.raises(ValueError, match="listed twice"):
+            admesh.mesh_boundaries(mesh.nodes, np.vstack([mesh.elements, twice]))
+    alone = np.array([[0, 1, 2], [1, 2, 0]])
+    with pytest.raises(ValueError, match="listed twice"):
+        admesh.mesh_boundaries(np.array([[0, 0], [1, 0], [0, 1.0]]), alone)
+    fan = np.array([[0, 1, 2], [0, 1, 3], [0, 1, 4]])
+    with pytest.raises(ValueError, match="more than two triangles share an edge"):
+        admesh.mesh_boundaries(np.array([[0, 0], [1, 0], [0, 1], [0, 2], [0, -1.0]]), fan)
+    assert admesh.mesh_boundaries(np.empty((0, 2)), np.empty((0, 3), dtype=int)) == ()
 
 
 def test_published_file_with_weirs_keeps_its_codes_and_nodes() -> None:
