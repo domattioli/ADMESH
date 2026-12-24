@@ -12,15 +12,16 @@ Conventions, confined to this I/O boundary:
   back ``bathymetry=None``.
 - Each boundary segment becomes its own dim-1 physical group named
   ``<label>_<segindex>`` so order and per-segment identity round-trip.
-  ``<label>`` maps to a :class:`~admesh.boundary_types.BoundaryType`
-  via :data:`LABEL_TO_BC` (``open`` ↔ OPEN, ``mainland`` ↔ MAINLAND,
-  ``island`` ↔ ISLAND, ``mainland_flux`` ↔ MAINLAND_FLUX). Unmapped
+  ``<label>`` maps to an ADCIRC code via :data:`LABEL_TO_BC`: ``land`` is
+  the outer coast (0), ``island_slip`` an island with free slip (1),
+  ``island`` an island without slip (11), ``mainland_flux`` is 20. Unmapped
   ADCIRC codes round-trip as a plain ``int`` via the ``bc<code>`` name,
   mirroring fort.14's unmapped-code handling. The label also carries the
   fort.14 block: ``open`` is code 0 in the open block, ``open_bc<code>``
   is any other code in the open block, and every other label is a land
-  segment. Code 0 in the land block (ADCIRC's external mainland boundary)
-  is written as ``bc0`` so that it does not read back as open ocean.
+  segment.
+- Labels of older files are still read: ``mainland`` is code 1 and ``bc0``
+  is code 0 in the land block. They are no longer written.
 - The lines of one dim-1 group are joined into node paths, whatever their
   order and direction in the file. A group that holds several separate
   curves, or curves that branch, gives one segment per path.
@@ -52,15 +53,18 @@ __all__ = ["GmshParseError", "read_msh", "write_msh", "LABEL_TO_BC"]
 _GMSH_LINE = 1
 _GMSH_TRI = 2
 
-# label ↔ BoundaryType. "open" implies the open block, the others the land block.
+# label → code. "open" implies the open block, the others the land block.
 LABEL_TO_BC: dict[str, BoundaryType] = {
     "open": BoundaryType.OPEN,
-    "mainland": BoundaryType.MAINLAND,
+    "land": BoundaryType(0),
+    "island_slip": BoundaryType(1),
+    "mainland": BoundaryType.MAINLAND,  # older files; written as "island_slip" today
     "island": BoundaryType.ISLAND,
     "mainland_flux": BoundaryType.MAINLAND_FLUX,
 }
-_BC_TO_LABEL: dict[int, str] = {
-    int(BoundaryType.MAINLAND): "mainland",
+_BC_TO_LABEL: dict[int, str] = {  # land block
+    0: "land",
+    1: "island_slip",
     int(BoundaryType.ISLAND): "island",
     int(BoundaryType.MAINLAND_FLUX): "mainland_flux",
 }
@@ -122,8 +126,7 @@ class _Cursor:
 def _label_to_bc(label: str) -> tuple["BoundaryType | int", bool]:
     """Map a physical-group base label to (bc_type, is_open)."""
     if label in LABEL_TO_BC:
-        bc = LABEL_TO_BC[label]
-        return bc, bc is BoundaryType.OPEN
+        return LABEL_TO_BC[label], label == "open"
     is_open = label.startswith("open_bc")
     code = label.removeprefix("open_")
     if code.startswith("bc"):
