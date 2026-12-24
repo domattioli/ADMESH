@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import re
 from pathlib import Path
 
 import numpy as np
@@ -264,6 +265,22 @@ def test_old_file_with_code_1_on_the_coast_still_works(tmp_path) -> None:
     assert copy.read_bytes() == old_path.read_bytes()
     from_old, from_new = (admesh.triangulate(p, h_max=0.7, max_iter=60, seed=0, quality_gate=(0.0, 0.0)) for p in (old_path, new_path))
     assert from_old.equals(from_new)
+
+
+def test_the_converter_in_the_docs_gives_the_new_file(tmp_path, monkeypatch) -> None:
+    page = Path(__file__).parents[1] / "docs/api/io.md"
+    if not page.exists():
+        pytest.skip("docs/api not present (installed-package run)")
+    (converter,) = re.findall(r"```python\n(.*?)```", page.read_text(encoding="utf-8"), re.DOTALL)
+    new = _bay()
+    rings = api._derive_boundary_segments(new.elements, new.nodes)  # code 1, not closed
+    monkeypatch.chdir(tmp_path)
+    dataclasses.replace(new, boundaries=rings).to_fort14("old.14")
+    new.to_fort14("want.14")
+
+    exec(converter, {})  # noqa: S102
+
+    assert Path("new.14").read_bytes() == Path("want.14").read_bytes()
 
 
 def test_published_file_with_weirs_keeps_its_codes_and_nodes() -> None:

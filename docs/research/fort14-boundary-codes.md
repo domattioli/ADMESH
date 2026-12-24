@@ -1,6 +1,8 @@
 # Which boundary code should ADMESH write for the outer coast?
 
-Status: research note, 2026-12-24. No code is changed by this note. Base: `origin/development` at `676dcb2`.
+Status: research note, 2026-12-24. Base: `origin/development` at `676dcb2`; every statement about this repository describes that commit.
+
+Decision, 2026-12-24: accepted. The coast gets 0, islands get 1, also in `mesh_from_description`, and rings are closed. The rules are in [the I/O page](../api/io.md#boundary-codes-of-generated-meshes).
 
 Question: `triangulate()` labels every boundary ring with code 1. ADCIRC documents 1 as an internal (island) boundary. The proposal is to write 0 on the outer coast and 1 on islands. This note checks what the other ADMESH copies write, who reads the files, and what a change would break.
 

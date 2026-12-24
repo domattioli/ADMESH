@@ -31,7 +31,7 @@ mesh = admesh.triangulate("existing_mesh.14", h_max=0.05)
 
 You can drag a point, select and delete it, or undo a change. **Type or edit coordinates** does the same work from the keyboard. The page checks the drawing first and says in words what to fix, for example a boundary that crosses itself or an island that touches another one.
 
-The lower left corner of the drawing area is (0, 0). The fort.14 file has zero depth, and every boundary has code 1 (`BoundaryType.MAINLAND`), islands included. Set the depths and any open boundary before you run a model.
+The lower left corner of the drawing area is (0, 0). The fort.14 file has zero depth. The outer coast has ADCIRC code 0 and every island has code 1 ([boundary codes](api/io.md#boundary-codes-of-generated-meshes)). Set the depths and any open boundary before you run a model.
 
 **Download domain (.json)** saves the drawing in the [JSON format](#json-format) below, so Python can mesh the same domain:
 
