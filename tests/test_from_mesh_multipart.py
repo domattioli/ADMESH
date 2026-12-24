@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -55,7 +56,7 @@ def _reported_edges(mesh: Mesh) -> set[tuple[int, int]]:
     out = set()
     for seg in mesh.boundaries:
         ids = seg.node_ids.tolist()
-        out |= {(min(a, b), max(a, b)) for a, b in zip(ids, ids[1:])}
+        out |= {(min(a, b), max(a, b)) for a, b in pairwise(ids)}
     return out
 
 

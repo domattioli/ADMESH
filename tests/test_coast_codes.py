@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import re
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -16,9 +17,8 @@ import pytest
 from test_from_mesh_multipart import RING_OF_CELLS, _boundary_edges, _grid_mesh
 
 import admesh
-from admesh import BoundarySegment, BoundaryType, Domain, Mesh
+from admesh import BoundarySegment, BoundaryType, Domain, Mesh, api
 from admesh import _registry_client as registry_client
-from admesh import api
 from admesh.loaders import _domain_from_polygon
 from admesh.registry import load_domain_from_registry
 
@@ -46,7 +46,7 @@ def _codes(mesh: Mesh) -> list[int]:
         ids = seg.node_ids.tolist()
         assert not seg.is_open
         assert ids[0] == ids[-1], "ring is not closed"
-        steps += [(min(a, b), max(a, b)) for a, b in zip(ids, ids[1:])]
+        steps += [(min(a, b), max(a, b)) for a, b in pairwise(ids)]
     assert sorted(steps) == sorted(_boundary_edges(mesh))
     return [int(seg.bc_type) for seg in mesh.boundaries]
 
