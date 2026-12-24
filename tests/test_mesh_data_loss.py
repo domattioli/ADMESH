@@ -1,4 +1,4 @@
-"""The mesh readers and writers keep what they read, or say what they left out."""
+"""The mesh readers say what they leave out."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ WEIR_MESH = Path(__file__).parent / "fixtures/fort14/adcirc_examples/wetting_and
 QUAD = "3 2 1 1 1 2 3 4"
 TRIANGLES = ["2 2 1 1 2 5 6", "2 2 1 1 2 6 3"]
 SIX_NODE_TRIANGLE = "9 2 1 1 1 2 3 7 8 9"
+THREE_NODE_LINE = "8 2 1 1 1 2 7"
+UNNAMED_CELL = "99 2 1 1 1 2 3"
 POINT = "15 2 1 1 1"
 
 
@@ -30,9 +32,15 @@ def _msh(cells: list[str]) -> io.StringIO:
     )
 
 
-def test_msh_with_quads_warns_and_returns_the_triangles() -> None:
-    with pytest.warns(UserWarning, match=r"1 4-node quadrangle"):
-        mesh = admesh.read_msh(_msh([QUAD, *TRIANGLES]))
+def test_msh_warning_counts_the_skipped_cells_per_type() -> None:
+    cells = [QUAD, *TRIANGLES, QUAD, THREE_NODE_LINE, UNNAMED_CELL, POINT]
+
+    with pytest.warns(UserWarning) as caught:
+        mesh = admesh.read_msh(_msh(cells))
+
+    (warning,) = caught
+    assert "2 x 4-node quadrangle, 1 x 3-node line, 1 x cell of Gmsh type 99" in str(warning.message)
+    assert warning.filename == __file__
 
     assert mesh.n_elements == 2
 
@@ -82,38 +90,55 @@ WEIR_FORT14 = """two squares joined by a weir
 """
 
 
-def _land_block(text: str) -> list[list[float]]:
-    """NBOU, NVEL and every land-segment row as numbers, comments dropped."""
-    lines = text.splitlines()
-    n_elements, n_nodes = (int(t) for t in lines[1].split()[:2])
-    at = 2 + n_nodes + n_elements
-    n_open = int(lines[at].split()[0])
-    at += 2
-    for _ in range(n_open):
-        at += 1 + int(lines[at].split()[0])
-    rows = []
-    for line in lines[at:]:
-        row = []
-        for token in line.split():
-            try:
-                row.append(float(token))
-            except ValueError:
-                break
-        rows.append(row)
-    return rows
+def _read_with_warnings(source: str) -> tuple[admesh.Mesh, list[str]]:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        mesh = admesh.read_fort14(io.StringIO(source))
+    return mesh, [str(w.message) for w in caught]
 
 
-def _rewritten(source: str) -> str:
+def test_fort14_warning_names_the_lost_weir_columns() -> None:
+    _, (message,) = _read_with_warnings(WEIR_FORT14)
+
+    assert "paired nodes, heights and coefficients on 4 rows (IBTYPE 23, 24) are lost" in message
+    assert "NVEL will not count the 2 paired nodes" in message
+
+
+def test_fort14_warning_for_one_sided_weirs_speaks_of_no_pairs() -> None:
+    one_sided = WEIR_FORT14.replace("2 24\n2 5 1.25 0.9 0.8\n3 8 1.50 0.9 0.8\n", "2 20\n2\n3\n")
+
+    _, (message,) = _read_with_warnings(one_sided)
+
+    assert "The heights and coefficients on 2 rows (IBTYPE 23) are lost" in message
+    assert "paired" not in message
+    assert "NVEL" not in message
+
+
+def test_fort14_warning_on_a_real_weir_mesh() -> None:
+    _, (message,) = _read_with_warnings(WEIR_MESH.read_text(encoding="utf-8"))
+
+    assert "on 224 rows (IBTYPE 3, 24)" in message
+    assert "132 paired nodes" in message
+
+
+def test_fort14_written_again_is_what_the_warning_says() -> None:
+    mesh, _ = _read_with_warnings(WEIR_FORT14)
     out = io.StringIO()
-    admesh.write_fort14(admesh.read_fort14(io.StringIO(source)), out)
-    return out.getvalue()
+
+    admesh.write_fort14(mesh, out)
+
+    land_block = out.getvalue().splitlines()[-11:]
+    assert land_block == ["3", "6", "2 24", "2", "3", "2 23", "6", "7", "2 20", "4", "1"]
+    # Nothing is left to lose, so reading that file is silent.
+    assert _read_with_warnings(out.getvalue())[1] == []
 
 
-def test_fort14_round_trip_keeps_weir_pairs_heights_and_coefficients() -> None:
-    assert _land_block(_rewritten(WEIR_FORT14)) == _land_block(WEIR_FORT14)
+def test_fort14_comments_behind_node_ids_are_no_weir_columns() -> None:
+    commented = (
+        WEIR_FORT14.replace("2 5 1.25 0.9 0.8", "2 ! crest")
+        .replace("3 8 1.50 0.9 0.8", "3 = node")
+        .replace("6 2.5 1.0\n7 2.75 1.0", "6\n7")
+        .replace("2 20\n4\n1\n", "2 20\n4 1.0 2.0\n1\n")
+    )
 
-
-def test_fort14_round_trip_keeps_the_weirs_of_a_real_mesh() -> None:
-    source = WEIR_MESH.read_text(encoding="utf-8")
-
-    assert _land_block(_rewritten(source)) == _land_block(source)
+    assert _read_with_warnings(commented)[1] == []

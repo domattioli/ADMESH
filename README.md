@@ -121,7 +121,7 @@ Numba kernels cut end-to-end generation on the Western North Atlantic benchmark 
 - **Triangles only, in 2-D.** For quads use [QuADMESH](https://github.com/domattioli/QuADMESH); for 3-D or anisotropy use Gmsh.
 - **The 2012 algorithm as published.** The vector-distance-transform medial axis of [Kang & Kubatko (2024)](https://doi.org/10.5194/gmd-17-1603-2024) is the opt-in `medial_method="vdt"`; the 1D–2D constraint extraction is not implemented.
 - **Default sizing is uniform.** The physics-based size contributions are not wired in by default (issue #65).
-- **Generated meshes carry no bathymetry**, and fort.14 IBTYPE 3/4/13/24 paired-node and weir columns are not preserved.
+- **Generated meshes carry no bathymetry**, and fort.14 IBTYPE 3/4/13/24 paired-node and weir columns are not preserved; `read_fort14` warns when it drops them.
 - **One process per mesh, CPU only.** The distmesh relaxation dominates wall-clock time on large domains.
 - **Browser app:** [admesh.domattioli.com](https://admesh.domattioli.com/) runs ADMESH in the page through Pyodide, without Numba.
 
