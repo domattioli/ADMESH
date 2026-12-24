@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 - `Domain.from_mesh(old_mesh)` followed by `triangulate()` could write the boundary node numbers of the OLD mesh into the new one. It happened when the new mesh had at least as many nodes as the highest old boundary number, usually when it was finer than the source. Meshes made from a registry name are included. 1.0.6, 1.1.0 and 1.2.0 have the fault; earlier releases were not checked. Nodes and triangles were right, the boundary section was not. Make such a mesh again with this version and write its `fort.14` or `.msh` file again.
 
 ### Changed behaviour
-- **Boundary codes in written meshes.** `triangulate()` gives the outer coast ADCIRC code 0 (before: 1) and every island code 1 (as before). Every ring repeats its first node as its last node. This applies to `fort.14`, `.msh`, the browser app, `Domain.from_mesh` and registry meshes. Nodes and triangles do not change. Segments declared in `Domain.bc_segments` are used as they are.
+- **Boundary codes in written meshes.** `triangulate()` gives the outer coast ADCIRC code 0 (before: 1) and every island code 1 (as before). Every ring repeats its first node as its last node. This applies to `fort.14`, `.msh`, the browser app, and meshes generated from `Domain.from_mesh` or the registry. Nodes and triangles do not change. Segments declared in `Domain.bc_segments` are used as they are.
   - Why: ADCIRC defines 0 as mainland and 1 as island, and both MATLAB versions of ADMESH write it that way. ADMESH+, adcircpy, pyschism, OCSMesh and SCHISM with WWM took our coast for an island. See `docs/research/fort14-boundary-codes.md`.
   - What to do: old files still load and are not altered. Convert an old file if you add an open boundary to it or use it with such a tool; a converter is in `docs/api/io.md`. Code that joins the last node of a segment to the first, for example with `np.roll`, must drop the repeated node first. Use `segment.is_open`, not `bc_type == BoundaryType.OPEN`, to find open ocean: code 0 is also the coast.
 - Gmsh labels: a coast with code 0 is written as `land` and an island with code 1 as `island_slip` (code 1 was `mainland`). Files with the old labels are read as before. ADMESH 1.2.0 and earlier do not know the new labels and replace the code by the number of the physical group.
@@ -29,13 +29,13 @@ These fixes change some meshes. Each one has a named cause below.
 - `medial_method="octree"`. The default `triangulate()` path does not use it.
 - Calls with a `size_field` or `user_contribs` finer than `h_max`, with `h_min` but no `h_max`, or with `medial_method` but no `h_max`.
 - Meshes made with `build_h`, which includes `triangulate(channel_refine=True, boundary="free")`, and `triangulate(medial_method="grid")` on shapes without a medial axis, such as a disk.
-- `triangulate(channel_refine=True, boundary="free")` starts from the smallest size in its field instead of always `h_max / 8`. A shape without a narrow channel is no longer refined everywhere: a disk of radius 1 with `h_max=0.2` has 88 nodes, as without `channel_refine`, instead of 3699. A channel of width 0.15 is still resolved, with 275 nodes instead of 437. `boundary="fixed"` is unchanged.
+- `triangulate(channel_refine=True, boundary="free")` starts from the smallest size in its field instead of always `h_max / 8`. A shape without narrow channels or corners is no longer refined everywhere: a disk of radius 1 with `h_max=0.2` has 88 nodes, as without `channel_refine`, instead of 3699. Channels are still resolved: a 2 x 0.15 rectangle with `h_max=0.2` has 275 nodes instead of 437. Corners are still refined too. `boundary="fixed"` changes only for domains without a polygon outline.
 - Meshes made from a mesh in several parts.
 - Meshes changed by `balance_valence_triangles`.
 
 ### Faster
-- #216: `triangulate()` returns the same mesh, bit for bit, in less time. Whole calls against the state before, one thread:
-  - WNAT test mesh (`h_max=0.5`), `boundary="fixed"`: 7.6 to 4.6 s with the C++ extension (1.65x), 10.2 to 4.7 s without it (2.2x). `boundary="free"`: 2.5x and 2.1x. So the 2.0x goal is met except for `"fixed"` with the extension.
+- #216: The new solver loop is faster and gives the mesh of the reference loop, bit for bit. Whole calls against the state before, one thread:
+  - WNAT test mesh (`h_max=0.5`), `boundary="fixed"`: 7.6 to 4.6 s with the C++ extension (1.65x), 10.2 to 4.7 s without it (2.2x). `boundary="free"`: 2.5x and 2.1x. So the goal of #216, twice as fast on WNAT, is met except for `"fixed"` with the extension.
   - ENPAC outline (10,365 vertices, `h_max=1`), `boundary="fixed"`: 14.2 to 2.5 s, and 9.4 to 0.25 GB of memory.
   - Domains of a few hundred nodes take between the same time and 1.7x less.
   - Set the environment variable `ADMESH_ACCEL=0` to run the reference solver loop instead.
