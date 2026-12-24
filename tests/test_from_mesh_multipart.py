@@ -55,7 +55,7 @@ def _reported_edges(mesh: Mesh) -> set[tuple[int, int]]:
     out = set()
     for seg in mesh.boundaries:
         ids = seg.node_ids.tolist()
-        out |= {(min(a, b), max(a, b)) for a, b in zip(ids, ids[1:] + ids[:1])}
+        out |= {(min(a, b), max(a, b)) for a, b in zip(ids, ids[1:])}
     return out
 
 

@@ -8,6 +8,7 @@ import json
 import math
 import re
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -94,7 +95,7 @@ def test_issue_example_mesh_is_valid_and_island_is_where_the_text_says() -> None
     _assert_fills_domain(mesh, compile_description(BAY).domain)
 
     outer, island = mesh.boundaries
-    assert (outer.bc_type, island.bc_type) == (BoundaryType.MAINLAND, BoundaryType.ISLAND)
+    assert (int(outer.bc_type), int(island.bc_type)) == (0, 1)
     ring = mesh.nodes[outer.node_ids]
     np.testing.assert_allclose([ring.min(axis=0), ring.max(axis=0)], [[-5000] * 2, [5000] * 2])
     ring = mesh.nodes[island.node_ids]  # centre 3 km east, 0.8 km across, 4 km north-south
@@ -110,7 +111,18 @@ def test_issue_example_survives_a_fort14_round_trip(tmp_path: Path) -> None:
     mesh.to_fort14(tmp_path / "bay.14")
     back = admesh.read_fort14(tmp_path / "bay.14")
     assert mesh.equals(back, atol=1e-6)
-    assert [int(b.bc_type) for b in back.boundaries] == [1, 11]
+    assert [int(b.bc_type) for b in back.boundaries] == [0, 1]
+    assert all(b.node_ids[0] == b.node_ids[-1] for b in back.boundaries)
+
+
+def test_an_island_can_be_given_the_no_slip_code(tmp_path: Path) -> None:
+    mesh = mesh_from_description(BAY)
+    coast, island = mesh.boundaries
+    no_slip = replace(island, bc_type=BoundaryType.ISLAND)
+    replace(mesh, boundaries=(coast, no_slip)).to_fort14(tmp_path / "bay.14")
+    back = admesh.read_fort14(tmp_path / "bay.14")
+    assert [int(b.bc_type) for b in back.boundaries] == [0, 11]
+    np.testing.assert_array_equal(back.boundaries[1].node_ids, island.node_ids)
 
 
 def test_same_description_gives_the_same_bytes_in_km_m_and_any_key_order() -> None:

@@ -89,10 +89,40 @@ def _defects(mesh, rings):
 
     if len(mesh.boundaries) != len(rings):
         bad.append(f"{len(mesh.boundaries)} boundary segments, {len(rings)} rings")
-    seg = [np.sort(np.c_[s.node_ids, np.roll(s.node_ids, -1)], axis=1) for s in mesh.boundaries]
+    if any(s.node_ids[0] != s.node_ids[-1] for s in mesh.boundaries):
+        bad.append("boundary segment does not repeat its first node")
+    if [int(s.bc_type) for s in mesh.boundaries] != [0] + [1] * (len(rings) - 1):
+        bad.append("coast is not code 0 or an island is not code 1")
+    seg = [np.sort(np.c_[s.node_ids[:-1], s.node_ids[1:]], axis=1) for s in mesh.boundaries]
     if not seg or not np.array_equal(np.unique(np.vstack(seg), axis=0), boundary):
         bad.append("boundary segments differ from the boundary edges")
     return bad
+
+
+def _wrong_rings(ids):
+    """Damaged copies of a closed ring of node ids."""
+    swapped = ids.copy()
+    swapped[[2, 3]] = swapped[[3, 2]]
+    return {
+        "last edge missing": ids[:-1],
+        "one node left out": np.delete(ids, 2),
+        "two nodes swapped": swapped,
+        "edge from a node to itself": np.insert(ids, 2, ids[2]),
+        "foreign node": np.insert(ids, 2, np.setdiff1d(np.arange(ids.max() + 2), ids)[0]),
+    }
+
+
+def test_the_gate_reports_a_wrong_ring():
+    rings = [np.array([[0, 0], [4, 0], [4, 4], [0, 4]], float), np.array([[1, 1], [1, 2], [2, 2]], float)]
+    m = admesh.triangulate(_domain_from_polygon(rings), h_max=1.0, max_iter=60, seed=0)
+    assert _defects(m, rings) == []
+    for which, segment in enumerate(m.boundaries):
+        for damage, ids in _wrong_rings(segment.node_ids).items():
+            wrong = list(m.boundaries)
+            wrong[which] = replace(segment, node_ids=ids)
+            assert "boundary segments differ from the boundary edges" in _defects(
+                replace(m, boundaries=tuple(wrong)), rings
+            ), (which, damage)
 
 
 @pytest.mark.filterwarnings("ignore:.*input boundary has edges down to")
