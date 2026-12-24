@@ -67,7 +67,10 @@ def _channel(domain, boundary):
         return fh.h_floor, fh
     port = PortDomain(name="channel", fd=domain.sdf, bbox=domain.bbox, fixed_points=np.empty((0, 2)))
     fh = build_h(port, base=H, medial_scale=0.3, curvature_scale=0.5, hmin=H / 8, hmax=H)
-    return H / 8, limit_gradient(fh, domain.bbox, g=0.2)
+    fh = limit_gradient(fh, domain.bbox, g=0.2)
+    rings = [np.asarray(r, dtype=float) for r in (domain.pts, *domain.holes)]
+    _, h0 = api._smallest_size(fh, domain.sdf, domain.bbox, rings, sum(map(len, rings)), H, None)
+    return h0, lambda p: np.maximum(fh(p), h0)
 
 
 CALLS = {

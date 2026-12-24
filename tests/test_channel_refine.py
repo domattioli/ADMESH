@@ -100,3 +100,32 @@ def test_opt_in_runs_positive_area():
     area = 0.5 * ((q[:, 1, 0] - q[:, 0, 0]) * (q[:, 2, 1] - q[:, 0, 1])
                   - (q[:, 2, 0] - q[:, 0, 0]) * (q[:, 1, 1] - q[:, 0, 1]))
     assert (np.abs(area) > 1e-12).all()
+
+
+@pytest.mark.parametrize("kind", ["polygon", "sdf"])
+def test_free_boundary_without_a_channel_is_not_refined(kind):
+    """A disk has no channel, so its size field is ``h_max`` everywhere."""
+    if kind == "polygon":
+        a = np.linspace(0.0, 2.0 * np.pi, 65)[:-1]
+        dom = _domain_from_polygon([np.column_stack([np.cos(a), np.sin(a)])])
+    else:
+        dom = admesh.Domain(sdf=lambda p: np.hypot(p[:, 0], p[:, 1]) - 1.0,
+                            bbox=(-1.0, -1.0, 1.0, 1.0))
+    on, off = (
+        admesh.triangulate(dom, h_max=0.2, seed=0, boundary="free",
+                           quality_gate=(0, 0), channel_refine=refine)
+        for refine in (True, False)
+    )
+    assert len(on.nodes) <= 1.15 * len(off.nodes)
+
+
+def test_free_boundary_follows_the_channel_field():
+    """The channel is resolved, and the squares beside it stay coarse."""
+    dom = _dom()
+    m = admesh.triangulate(dom, h_max=0.25, seed=0, boundary="free",
+                           quality_gate=(0, 0), channel_refine=True)
+    p = m.nodes[m.elements]
+    size = np.linalg.norm(p - np.roll(p, 1, axis=1), axis=2).mean(axis=1)
+    x, y = p.mean(axis=1).T
+    assert np.median(size[(x > 1.1) & (x < 1.9)]) < 0.06
+    assert np.median(size[(np.abs(x - 0.5) < 0.2) & (np.abs(y - 0.5) < 0.2)]) > 0.1
