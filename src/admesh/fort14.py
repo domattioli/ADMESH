@@ -469,7 +469,7 @@ def write_fort14(
     """Serialize ``mesh`` to ADCIRC v55 fort.14 format.
 
     Applies 0-based → 1-based index conversion and elevation → depth sign
-    flip. Coordinates are emitted with ``precision`` decimal places.
+    flip.
 
     Weirs, pipes and periodic boundaries are written with their paired nodes,
     heights and coefficients, at full precision. NVEL counts the paired nodes
@@ -487,13 +487,7 @@ def write_fort14(
         place and left open by the caller).
     precision : int, optional
         Number of decimal places for emitted coordinates (default ``10``, which is
-        about 0.01 mm in degrees).
-        Must be ``>= 1``.
-
-    Returns
-    -------
-    None
-        The mesh is written to ``path`` for its side effect.
+        about 0.01 mm in degrees). Must be ``>= 1``.
 
     Raises
     ------

@@ -297,10 +297,9 @@ def _fort14_rings(mesh) -> list[np.ndarray]:
 def load_domain_from_fort14(path: str | Path) -> Domain:
     """Load a domain boundary from a fort.14 mesh file.
 
-    Extracts the outer boundary polygon from a fort.14 mesh. Uses mesh
-    node coordinates to compute bbox and boundary vertices as fixed points.
-    The depths of the file become ``Domain.bathymetry``, so a mesh generated
-    from the domain has them too.
+    Extracts the outline and the islands from the edges of the mesh. Three
+    vertices of the outline become fixed points. The depths of the file become
+    ``Domain.bathymetry``, so a mesh generated from the domain has them too.
 
     Parameters
     ----------
@@ -310,7 +309,7 @@ def load_domain_from_fort14(path: str | Path) -> Domain:
     Returns
     -------
     Domain
-        Domain with polygon rings extracted from fort.14 boundaries.
+        Domain with the polygon rings of the mesh.
 
     Warns
     -----
@@ -327,7 +326,7 @@ def load_domain_from_fort14(path: str | Path) -> Domain:
     rings = _fort14_rings(mesh)
 
     if not rings:
-        raise ValueError(f"No land boundary found in {path}")
+        raise ValueError(f"No boundary found in {path}")
 
 
     # Mark boundary vertices as fixed points

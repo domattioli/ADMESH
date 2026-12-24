@@ -70,18 +70,16 @@ class BoundarySegment:
     Attributes
     ----------
     node_ids
-        Shape ``(N,)``, dtype ``int64``. **0-based** node indices in
-        declaration order. Conversion to/from the 1-based fort.14
-        convention is handled at the I/O boundary by ``admesh.fort14``.
+        Shape ``(N,)``, dtype ``int64``. 0-based node indices in
+        declaration order.
     bc_type
         Either a :class:`BoundaryType` member (named ADCIRC code) or a
         plain ``int`` (unmapped code preserved for round-trip).
     is_open
-        ``True`` iff this segment lives in the fort.14 *open* boundary
-        block. Tracked separately from ``bc_type`` so uncommon ADCIRC
-        codes that may appear in either block round-trip faithfully.
+        ``True`` if this segment lives in the fort.14 open boundary
+        block.
     back_nodes
-        Shape ``(N,)``, dtype ``int64``, **0-based**. The node across the
+        Shape ``(N,)``, dtype ``int64``, 0-based. The node across the
         boundary for each of ``node_ids``: two-sided weirs (IBTYPE 4, 24,
         64), pipes (5, 25) and periodic boundaries (94). Otherwise ``None``.
     heights
@@ -121,7 +119,7 @@ class BoundarySegment:
         if ids.size > 0 and ids.min() < 0:
             raise ValueError(
                 "BoundarySegment.node_ids contains negative indices "
-                "(must be 0-based and non-negative)"
+                "(must be 0-based)"
             )
         if self._has_land_data():
             self._check_land_data()
@@ -163,7 +161,7 @@ class BoundarySegment:
         if self.back_nodes is not None and n > 0 and self.back_nodes.min() < 0:
             raise ValueError(
                 "BoundarySegment.back_nodes contains negative indices "
-                "(must be 0-based and non-negative)"
+                "(must be 0-based)"
             )
 
 
@@ -219,11 +217,8 @@ def _same_optional(
 class Mesh:
     """Triangular mesh with optional bathymetry and per-element quality.
 
-    See ``specs/001-pythonize-and-fort14-integration/data-model.md``.
-    Coordinates are 0-based and bathymetry follows the elevation
-    (positive-up) convention. The fort.14 reader/writer apply the
-    1-based ↔ 0-based and elevation ↔ depth conversions strictly at the
-    I/O boundary.
+    Node indices are 0-based and bathymetry is elevation (positive up). The
+    readers and writers convert to and from the 1-based ids and depths of files.
     """
 
     nodes: np.ndarray
@@ -246,10 +241,7 @@ class Mesh:
         return len(self.boundaries)
 
     def to_fort14(self, path: "str | os.PathLike[str] | TextIO") -> None:
-        """Serialize this mesh to ADCIRC v55 fort.14.
-
-        Implementation lands in T024 (``admesh.fort14.write_fort14``).
-        """
+        """Serialize this mesh to ADCIRC v55 fort.14 (``admesh.fort14.write_fort14``)."""
         from admesh.fort14 import write_fort14
 
         write_fort14(self, path)
@@ -314,8 +306,8 @@ class Mesh:
         paired nodes) is compared exactly; coordinates, bathymetry and the
         heights and coefficients of weirs and pipes use
         ``np.allclose`` with the supplied tolerances. Two depths that are
-        both NaN are equal. ``quality`` is ignored — it's a derived attribute
-        and the round-trip path does not preserve it. Anything that is not a mesh is not equal.
+        both NaN are equal. ``quality`` is ignored. Anything that is not a
+        mesh is not equal.
         """
         if not isinstance(other, Mesh):
             return False
@@ -420,8 +412,7 @@ class Domain:
         Optional ``(K, 2)`` array of fixed points the triangulator must
         keep.
     pts
-        Optional ``(P, 2)`` array of boundary discretization points
-        (used by stages that take an explicit polyline input).
+        Optional ``(P, 2)`` array of boundary discretization points.
     bc_segments
         Optional pre-labeled boundary metadata that flows through to
         the output mesh.
@@ -549,7 +540,7 @@ class Domain:
             for seg in _derive_boundary_segments(mesh.elements, mesh.nodes)
         )
         if not bc_segments:
-            raise ValueError("Mesh has no boundary (is it fully 2D connected?)")
+            raise ValueError("Mesh has no boundary")
 
         # Compute domain bbox from all nodes
         bbox = (
@@ -1601,8 +1592,8 @@ def triangulate(
     Parameters
     ----------
     domain : Domain, str, or os.PathLike
-        Domain object, file path (TOML/JSON/fort.14), or mesh_id string
-        (from ADMESH-Domains registry if installed).
+        Domain object, file path (TOML/JSON/fort.14), or mesh name in the
+        Valence registry.
     h_max : float or None
         Target maximum edge length. If None, defaults to bbox_diagonal / 20.
     h_min : float or None
@@ -1623,16 +1614,14 @@ def triangulate(
         Function to combine multiple size fields (default: np.minimum.reduce).
     background : str
         Background grid strategy: 'uniform' (default) or 'octree' (adaptive
-        octree-backed size field from spec-029).
+        octree-backed size field).
     seed : int or None
         Random seed for reproducibility.
     max_iter : int or None
         Maximum iterations for mesh generation.
     quality_gate : tuple[float, float] or None
-        Advisory (min_q, mean_q) smoke thresholds. Default: (0.30, 0.60) —
-        an MVP port-sanity floor, NOT a binding quality invariant
-        (#140). Quality is driven by h_min/h_max/g;
-        pass None or (0.0, 0.0) to disable the gate when knobs lower min quality.
+        Advisory (min_q, mean_q) thresholds. Default: (0.30, 0.60). Pass None
+        or (0.0, 0.0) to disable the gate.
     ttol : float or None
         Relative displacement threshold for Delaunay rebuild. Default: 0.27.
     dptol : float or None
@@ -1652,13 +1641,11 @@ def triangulate(
         ``h_min`` (default ``h_max / 100``) as the lower size bound. When a
         method is chosen, the initial lattice spacing of the generator is
         lowered to the smallest size the contribution takes inside the domain
-        (not below ``h_min``), because the generator thins a lattice of that
-        spacing.
+        (not below ``h_min``).
     on_iter : callable or None
         Optional callback called once per DistMesh iteration with the
         iteration index (int), the current node positions (N, 2), and the
-        current triangles (M, 3). Default None. For progress display only
-        and does not change the mesh.
+        current triangles (M, 3). Default None. It does not change the mesh.
     simplify : float or None
         Only used with ``boundary='fixed'`` (ignored with a warning
         otherwise).  Tolerance, in coordinate units (> 0), for thinning dense
@@ -1673,12 +1660,11 @@ def triangulate(
         Build a channel-aware size field (``build_h`` with medial-axis and
         curvature terms, then ``limit_gradient`` with g=0.2) so narrow
         channels get interior nodes. ``h_max`` (or its default) is the upper
-        size; the lower size is ``h_max / 8``. The initial lattice has the
-        spacing of the smallest size in the field. Off by default (``None``
-        or ``False``): fixed mode meshes at uniform ``h_max``. Pass ``True``
-        to turn it on; it applies
-        only when no ``size_field``, ``user_contribs`` or ``medial_method``
-        is given. ``True`` with a user ``size_field`` is ignored with a
+        size; the lower size is ``h_min`` (default ``h_max / 8``). The initial
+        lattice has the spacing of the smallest size in the field. Off by
+        default (``None`` or ``False``). It applies only when no
+        ``size_field``, ``user_contribs`` or ``medial_method`` is given.
+        ``True`` with a user ``size_field`` is ignored with a
         ``UserWarning``. If the estimated grid or lattice is too large
         (more than 4e6 field cells or 2e6 lattice nodes) it falls back to
         uniform sizing with a ``UserWarning``; pass a ``size_field`` instead.
@@ -1695,20 +1681,18 @@ def triangulate(
         them moved, so that more interior nodes have six triangles
         (:func:`admesh.balance_valence_triangles` with ``relax=True``). The
         smallest quality does not get worse. Nodes on the boundary and
-        ``Domain.pfix`` stay in place. The solver does not run again after
-        that, so it cannot flip the edges back. Default False.
+        ``Domain.pfix`` stay in place. Default False.
     boundary : {'fixed', 'free', 'slide'}
-        Boundary node treatment (API layer, not a MATLAB port). ``'fixed'``
-        (default) relaxes boundary nodes along each polygon ring with a 1D
-        DistMesh (:mod:`admesh.boundary_relax`), pins the original vertices
-        and relaxed nodes, and after the solve removes every free node within
-        ``0.5 h`` of the boundary, so the boundary nodes are exactly the ring
-        nodes. It needs a polygon (``Domain.pts`` or ``boundary_polygon``);
-        without one it behaves like ``'free'``. ``'free'`` is the previous
-        behaviour (per-edge seeds plus free boundary projection). It warns
-        with a ``UserWarning`` when triangles reach across a gap narrower than
-        the elements, or when the mesh leaves much of the domain empty. ``'slide'``
-        is not implemented yet.
+        Boundary node treatment. ``'fixed'`` (default) relaxes boundary nodes
+        along each polygon ring with a 1D DistMesh
+        (:mod:`admesh.boundary_relax`), pins the original vertices and relaxed
+        nodes, and after the solve removes every free node within ``0.5 h`` of
+        the boundary, so the boundary nodes are exactly the ring nodes. It
+        needs a polygon (``Domain.pts`` or ``boundary_polygon``); without one
+        it behaves like ``'free'``. ``'free'`` uses per-edge seeds plus free
+        boundary projection. It warns with a ``UserWarning`` when triangles
+        reach across a gap narrower than the elements, or when the mesh leaves
+        much of the domain empty. ``'slide'`` is not implemented yet.
 
     Returns
     -------
@@ -1719,16 +1703,11 @@ def triangulate(
     ------
     ValueError
         If ``simplify`` is not positive, the outer ring collapses below 3
-        vertices under ``simplify``, domain source cannot be resolved, quality gates fail, or
-        ``medial_method`` is not one of the values listed above.
+        vertices under ``simplify``, domain source cannot be resolved, quality
+        gates fail, or ``medial_method`` is not one of the values listed above.
     RegistryError
         If a registry mesh filename is given and registry access fails (no token,
         invalid token, unknown name, API unavailable).
-
-    Adapts the v1 :class:`Domain` onto the faithful-port driver
-    :func:`admesh.routine.triangulate` without modifying it (Constitution
-    Principle I). Returns a :class:`Mesh` with per-element quality
-    populated and boundaries derived from the triangulation.
     """
     if simplify is not None:
         if not simplify > 0:
@@ -1741,8 +1720,8 @@ def triangulate(
             )
     if boundary == "slide":
         raise ValueError(
-            "triangulate: boundary='slide' is not implemented yet "
-            "(deferred pending benchmark); use 'fixed' or 'free'"
+            "triangulate: boundary='slide' is not implemented yet; "
+            "use 'fixed' or 'free'"
         )
     if boundary not in ("fixed", "free"):
         raise ValueError(
@@ -1880,8 +1859,7 @@ def triangulate(
     if size_field is not None and user_contribs:
         warnings.warn(
             "triangulate: both `size_field` and `user_contribs` were "
-            "supplied; ignoring `user_contribs` (the pre-composed "
-            "`size_field` already encodes its own composition).",
+            "supplied; ignoring `user_contribs`.",
             UserWarning,
             stacklevel=2,
         )

@@ -33,13 +33,13 @@ class BalanceConfig:
     max_iterations
         Largest number of passes over the edges.
     convergence_threshold
-        Has no effect. The algorithm stops after a pass without a flip. The
-        field is kept so that existing calls still work.
+        Has no effect. The algorithm stops after a pass without a flip.
     quality_gate
         A flip is refused if a new triangle has a lower quality. ``None``
         (default) refuses every flip that would lower the smallest quality of
         the mesh (:func:`admesh.mesh_quality`) or add a triangle with a quality
-        below 0.3, and no triangle below 0.05 is made in any case. A number is used as it is, for the quality
+        below 0.3, and no triangle below 0.05 is made in any case. A number is
+        used as it is, for the quality
         ``4 sqrt(3) area / (sum of squared edges)``: 0.05 gives more nodes with
         the ideal valence and some much worse triangles.
     relax
@@ -189,10 +189,6 @@ def balance_valence_triangles(
     form a strictly convex quadrilateral, and when the new edge does not exist
     yet. The flipped triangles keep the node order of the pair they replace, so
     a counter-clockwise mesh stays counter-clockwise.
-
-    No flip is ever undone. Each one lowers the sum of ``|valence - ideal|``
-    over the interior nodes, which is a whole number, so the edge cannot flip
-    back and the passes end.
 
     Parameters
     ----------

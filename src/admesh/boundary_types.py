@@ -20,54 +20,48 @@ __all__ = ["BoundaryType"]
 
 
 class BoundaryType(IntEnum):
-    """v1 ADCIRC boundary-condition codes recognized by ``admesh.fort14``.
+    """ADCIRC boundary-condition codes recognized by ``admesh.fort14``.
 
     ``IntEnum`` so each member compares equal to its ADCIRC numeric
-    code: ``BoundaryType.OPEN == 0`` is ``True``. The fort.14 writer can
-    emit codes via ``int(bc)`` without a side table.
+    code: ``BoundaryType.OPEN == 0`` is ``True``.
 
     Members
     -------
     OUTER_COAST
         ADCIRC code 0 — outer coast, no flow through the wall, free slip.
-        Another name for ``OPEN``.
     ISLAND_FREE_SLIP
-        ADCIRC code 1 — island, no flow through the wall, free slip. Another
-        name for ``MAINLAND``.
+        ADCIRC code 1 — island, no flow through the wall, free slip.
     ISLAND_NO_SLIP
-        ADCIRC code 11 — island, no flow through the wall, no slip. Another
-        name for ``ISLAND``.
+        ADCIRC code 11 — island, no flow through the wall, no slip.
     OUTER_COAST_NATURAL
-        ADCIRC code 20 — outer coast as a natural boundary condition. Another
-        name for ``MAINLAND_FLUX``.
+        ADCIRC code 20 — outer coast, no flow through the wall, free slip,
+        applied as a natural boundary condition. No flux is given.
     OPEN
         ADCIRC code 0. In the open boundary block of a fort.14 file
         (``BoundarySegment.is_open`` is true): open ocean. In the land
-        block: the outer coast, no flow through the wall, free slip along it.
+        block: the outer coast, the same as ``OUTER_COAST``.
     MAINLAND
-        ADCIRC code 1 — island, no flow through the wall, free slip. Despite
-        the name it is not a coast: for that use ``OUTER_COAST``.
+        ADCIRC code 1, the same as ``ISLAND_FREE_SLIP``. Despite the name it
+        is not a coast: for that use ``OUTER_COAST``.
     ISLAND
-        ADCIRC code 11 — island, no flow through the wall, no slip.
+        ADCIRC code 11, the same as ``ISLAND_NO_SLIP``.
     MAINLAND_FLUX
-        ADCIRC code 20 — outer coast, no flow through the wall, free slip,
-        applied as a natural boundary condition. No flux is given.
+        ADCIRC code 20, the same as ``OUTER_COAST_NATURAL``.
     WALL
-        Alias for ``MAINLAND`` (same int value). Retained because the
-        faithful-port surface uses the name ``WALL`` for ADCIRC code 1.
+        Alias for ``MAINLAND`` (same int value).
 
     Notes
     -----
     Prefer the first four names, which say what ADCIRC does with the code. The
     others are older and stay for compatibility. Both names of a code are the
-    same member, and ``repr`` and ``.name`` show the older one. :func:`admesh.triangulate` writes code 0 on the outer coast and
-    code 1 on islands. Use ``BoundarySegment.is_open`` to find open ocean:
+    same member, and ``repr`` and ``.name`` show the older one.
+    :func:`admesh.triangulate` writes code 0 on the outer coast and code 1 on
+    islands. Use ``BoundarySegment.is_open`` to find open ocean:
     comparing ``bc_type`` with ``OPEN`` also finds the coast.
 
     Codes outside this set are preserved on round-trip as plain
     ``int`` values in ``BoundarySegment.bc_type``. Use
-    ``isinstance(bc, BoundaryType)`` to discriminate the named-vs-numeric
-    case.
+    ``isinstance(bc, BoundaryType)`` to tell the two apart.
     """
 
     OPEN = 0

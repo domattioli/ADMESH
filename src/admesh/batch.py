@@ -55,8 +55,7 @@ def triangulate_batch(
     n_jobs : int or None, optional
         Maximum number of worker processes. If None, defaults to
         ``min(len(domains), os.cpu_count() or 1)``.
-        If 1, runs sequentially in-process without spawning workers.
-        If < 1, raises ValueError.
+        If 1, runs sequentially in-process.
     **kwargs
         Keyword arguments forwarded unchanged to every :func:`triangulate`
         call (h_max, h_min, size_field, seed, max_iter, quality_gate, etc.).
@@ -65,28 +64,23 @@ def triangulate_batch(
     -------
     list of Mesh
         Meshes in input order. Results from sequential in-process
-        execution (n_jobs=1) are numerically identical to pool results;
-        the pool is an execution detail only.
+        execution (n_jobs=1) are numerically identical to pool results.
 
     Raises
     ------
     ValueError
         If n_jobs is not None and < 1.
     TypeError
-        If any domain or kwargs are not picklable (raised before pool
-        creation to avoid silent serialization failures in workers).
-        Message includes the domain index (for domains) or 'kwargs'.
+        If any domain or kwargs are not picklable. Message includes the
+        domain index (for domains) or 'kwargs'.
 
     Notes
     -----
-    When n_jobs=1 or ``len(domains) == 1``, the function runs a
-    sequential loop without spawning a process pool. This avoids
-    pickling overhead and permits unpicklable domains such as those
-    with lambda SDF functions.
+    When n_jobs=1 or ``len(domains) == 1``, no process pool is used. This
+    permits unpicklable domains such as those with lambda SDF functions.
 
-    For parallel execution (n_jobs > 1), each domain is pickled before
-    the pool is created. Domains with lambda or local-scope SDF
-    functions will raise TypeError. Use registry filenames, file paths,
+    For parallel execution (n_jobs > 1), domains with lambda or local-scope
+    SDF functions will raise TypeError. Use registry filenames, file paths,
     or module-level SDF callables instead, or set n_jobs=1.
     """
     domains_list = list(domains)

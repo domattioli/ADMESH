@@ -106,9 +106,9 @@ def compose_size_field(
     Parameters
     ----------
     builtins
-        Phase-1 built-in stages — wrapped faithful-port functions
-        (curvature, medial axis, bathymetry, tide, etc.). Always
-        combined with ``np.minimum.reduce`` regardless of ``combine``.
+        Phase-1 built-in stages (curvature, medial axis, bathymetry,
+        tide, etc.). Always combined with ``np.minimum.reduce`` regardless of
+        ``combine``.
     user_contribs
         Phase-2 user-supplied contributions. Each is sanitized against
         ``hmin``/``hmax`` (NaN, non-positive, out-of-range values

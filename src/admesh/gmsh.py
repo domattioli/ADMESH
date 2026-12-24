@@ -476,13 +476,7 @@ def write_msh(
         place and left open by the caller).
     precision : int, optional
         Number of decimal places for emitted coordinates (default ``10``, which is
-        about 0.01 mm in degrees).
-        Must be ``>= 1``.
-
-    Returns
-    -------
-    None
-        The mesh is written to ``path`` for its side effect.
+        about 0.01 mm in degrees). Must be ``>= 1``.
 
     Raises
     ------

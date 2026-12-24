@@ -20,8 +20,6 @@ person or a language model can write, for example::
 a caller-supplied provider that turns text into a description. ADMESH ships no
 provider and makes no network call here. The format reference is
 ``docs/domain-description.md``.
-
-This is an API-layer module, not a MATLAB port.
 """
 
 from __future__ import annotations
