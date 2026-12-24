@@ -20,12 +20,22 @@ from __future__ import annotations
 import io
 import math
 import os
+import re
 import warnings
 from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import _LAND_COLUMNS, BoundarySegment, Mesh, _check_node_ids, _LandColumns, _warn_caller, _warn_missing_depth
+from admesh.api import (
+    _LAND_COLUMNS,
+    BoundarySegment,
+    Mesh,
+    _check_node_ids,
+    _LandColumns,
+    _warn_caller,
+    _warn_missing_depth,
+    mesh_boundaries,
+)
 from admesh.boundary_types import BoundaryType
 from admesh.share_hint import maybe_log_share_hint
 
@@ -95,6 +105,10 @@ class _Cursor:
         except StopIteration:
             raise Fort14ParseError(self.line_no, expected, "<EOF>") from None
 
+    def at_end(self) -> bool:
+        """True if only blank lines follow."""
+        return not any(line.strip() for line in self._lines[self.line_no :])
+
     def fail(self, expected: str, actual: str) -> "Fort14ParseError":
         return Fort14ParseError(self.line_no, expected, actual)
 
@@ -103,6 +117,9 @@ def _parse_int(token: str, cursor: _Cursor, expected: str) -> int:
     try:
         return int(token)
     except (TypeError, ValueError):
+        # Some programs write ids as 12.000000. That is the number 12; 2.5 is an error.
+        if re.fullmatch(r"[+-]?[0-9]+\.0*", token or ""):
+            return int(token.partition(".")[0])
         raise cursor.fail(expected, token) from None
 
 
@@ -174,11 +191,21 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
     ``heights`` and ``coeffs`` of the :class:`BoundarySegment`. Anything
     behind them is a comment.
 
+    Some programs leave out the boundary section. The file then ends after its
+    elements, and the boundaries are taken from the edges of the mesh, as
+    :func:`admesh.mesh_boundaries` gives them. A file that says that it has no
+    boundaries is read without any. The element ids may be any integers: a
+    :class:`Mesh` numbers its elements in the order of the file. Node ids must
+    be 1, 2, 3 and so on.
+
     Warns
     -----
     UserWarning
         If a row of such a segment lacks a column or has one that cannot be
         read. The segment then keeps its node ids only.
+    UserWarning
+        If the file ends after its elements, or if the element ids are not 1,
+        2, 3 and so on.
 
     Raises
     ------
@@ -225,6 +252,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
 
         # Element block: NE lines of "id 3 n1 n2 n3" — 1-based.
         elements = _room((n_elements, 3), np.int64, cursor, "elements")
+        renumbered: tuple[int, int] | None = None  # line and id of the first unusual element id
         for i in range(n_elements):
             line = cursor.next_line(f"element {i + 1} of {n_elements}")
             tokens = line.split()
@@ -233,10 +261,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                     "element line 'id 3 n1 n2 n3' (5 tokens)", line
                 )
             elem_id = _parse_int(tokens[0], cursor, "integer element id")
-            if elem_id != i + 1:
-                raise cursor.fail(
-                    f"monotonic 1-based element id {i + 1}", tokens[0]
-                )
+            if elem_id != i + 1 and renumbered is None:
+                renumbered = cursor.line_no, elem_id
             nodes_per_elem = _parse_int(
                 tokens[1], cursor, "integer node-count = 3"
             )
@@ -259,15 +285,14 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                 raise cursor.fail("three different vertex ids", " ".join(tokens[2:5]))
             elements[i] = corners
 
-        # Open boundary block.
-        n_open_segs_line = cursor.next_line("'NOPE' open-segment count")
-        n_open_segs = _parse_count(
-            n_open_segs_line.split()[0] if n_open_segs_line.strip() else "",
-            cursor,
-            "integer NOPE",
-        )
-        # Total open boundary nodes (informational; we don't validate).
-        cursor.next_line("'NETA' total open-boundary node count")
+        # Open boundary block. The file may end here, or after a count of zero.
+        n_open_segs = 0
+        if not cursor.at_end():
+            n_open_segs_line = cursor.next_line("'NOPE' open-segment count")
+            n_open_segs = _parse_count(n_open_segs_line.split()[0], cursor, "integer NOPE")
+            if n_open_segs or not cursor.at_end():
+                # Total open boundary nodes (informational; we don't validate).
+                cursor.next_line("'NETA' total open-boundary node count")
 
         boundaries: list[BoundarySegment] = []
         for _ in range(n_open_segs):
@@ -313,13 +338,13 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
             )
 
         # Land boundary block.
-        n_land_segs_line = cursor.next_line("'NBOU' land-segment count")
-        n_land_segs = _parse_count(
-            n_land_segs_line.split()[0] if n_land_segs_line.strip() else "",
-            cursor,
-            "integer NBOU",
-        )
-        cursor.next_line("'NVEL' total land-boundary node count")
+        no_section = n_open_segs == 0 and cursor.at_end()
+        n_land_segs = 0
+        if not no_section:
+            n_land_segs_line = cursor.next_line("'NBOU' land-segment count")
+            n_land_segs = _parse_count(n_land_segs_line.split()[0], cursor, "integer NBOU")
+            if n_land_segs or not cursor.at_end():
+                cursor.next_line("'NVEL' total land-boundary node count")
         # (IBTYPE, line number) of rows whose extra columns cannot be read.
         unreadable: list[tuple[int, int]] = []
 
@@ -381,6 +406,14 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                 stacklevel=2,
             )
 
+        if renumbered is not None:
+            _warn_caller(
+                f"read_fort14: the element ids are not 1 to {n_elements} (line {renumbered[0]} has the id "
+                f"{renumbered[1]}). The mesh numbers its elements in the order of the file."
+            )
+        if no_section:
+            boundaries = _boundaries_from_edges(nodes, elements, complete=handle.getvalue().endswith("\n"))
+
         # Bathymetry: only return when at least one node carries non-zero
         # depth — pure-zero columns are common in synthetic test meshes
         # and we don't want to round-trip a meaningless column.
@@ -396,6 +429,25 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
         )
     finally:
         handle.close()
+
+
+def _boundaries_from_edges(nodes: np.ndarray, elements: np.ndarray, complete: bool) -> list[BoundarySegment]:
+    """The boundaries of a mesh whose file ends after its elements, and a warning that says so."""
+    text = "read_fort14: the file ends without a boundary section. "
+    segments: tuple[BoundarySegment, ...] = ()
+    try:
+        segments = mesh_boundaries(nodes, elements) if len(elements) else ()
+        islands = sum(seg.bc_type == BoundaryType.ISLAND_FREE_SLIP for seg in segments)
+        text += (
+            f"The boundaries come from the edges of the mesh: {len(segments) - islands} outer coast(s) "
+            f"and {islands} island(s). Set the open boundary yourself if the model needs one."
+        )
+    except ValueError as err:
+        text += f"The mesh has no boundaries, because its edges do not give any: {err}."
+    if not complete:
+        text += " Its last line has no line end: if the file was cut off, the last number may be wrong."
+    _warn_caller(text)
+    return list(segments)
 
 
 def _parse_land_columns(

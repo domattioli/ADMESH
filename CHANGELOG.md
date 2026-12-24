@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `read_fort14` reads files that end after their elements. Many mesh files from other programs have no boundary section, and CHILmesh and QuADMESH read them; ADMESH refused them with "expected 'NOPE' open-segment count". The boundaries now come from the edges of the mesh: coast 0, island 1. A warning says so. A file that ends inside its nodes, its elements or a boundary it has announced is still an error.
+- `read_fort14` accepts any integers as element ids, with a warning, and node numbers written as `12.000000`. The mesh numbers its elements in the order of the file, as before.
+
 ## [1.3.0] - 2026-12-24
 
 ### Check the depth sign of old `.msh` files

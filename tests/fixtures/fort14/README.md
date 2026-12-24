@@ -1,6 +1,6 @@
 # fort.14 test fixtures
 
-Holds ADCIRC fort.14 mesh files used by `tests/test_fort14_*.py` suites. Three subdirectories, three roles.
+Holds ADCIRC fort.14 mesh files used by `tests/test_fort14_*.py` suites. Four subdirectories, four roles.
 
 ## Layout
 
@@ -8,6 +8,7 @@ Holds ADCIRC fort.14 mesh files used by `tests/test_fort14_*.py` suites. Three s
 |-----------|---------|----------:|-----------------------:|
 | `adcirc_examples/` | Public ADCIRC documentation example meshes (e.g. Shinnecock Inlet). Source of truth for v55 grammar. | 2 | 500 KB |
 | `community/` | Real-world ADCIRC meshes from public sources. Excerpts allowed when full meshes exceed budget. | 3 | 1 MB |
+| `no_boundary_section/` | Files that end after their elements. `read_fort14` accepts them with a warning. | 1 | 10 KB |
 | `malformed/` | Hand-crafted negative-test inputs. Each file violates exactly one grammar rule. | 10 | 100 KB |
 
 Total directory budget: **< 2 MB** combined. Reject contributions that push past it; trim or excerpt instead.
@@ -37,17 +38,21 @@ Total directory budget: **< 2 MB** combined. Reject contributions that push past
 
 _(none yet — populated by T027)_
 
+### `no_boundary_section/`
+
+- `missing_open_boundary_block.14` — file ends after element block. It was in `malformed/` until the reader accepted such files.
+
 ### `malformed/`
 
 Ten hand-crafted negative-test fixtures, each violating exactly one fort.14 grammar rule. Hand-authored in this repo by T025; no external source information required.
 
 - `element_node_out_of_range.14` — element references vertex id beyond NN
 - `invalid_nodes_per_element.14` — element line declares 4 nodes (not 3)
-- `missing_open_boundary_block.14` — file ends after element block
 - `negative_node_count.14` — counts line has negative NN
 - `non_integer_node_id.14` — node id token is `2.5`
 - `non_monotonic_node_ids.14` — second node has id 5 instead of 2
 - `non_numeric_coordinate.14` — alphabetic where float expected
 - `truncated_element_block.14` — declared NE=2 but only 1 element line
+- `truncated_open_boundary_block.14` — declared NOPE=1 but no segment follows
 - `wrong_node_count_too_many.14` — declared NN=5 but only 4 nodes follow
 - `wrong_segment_node_count.14` — segment declares 4 nodes, only 2 follow
