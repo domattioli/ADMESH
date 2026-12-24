@@ -50,6 +50,9 @@ the first node. Nodes and triangles are the same. Such files still load, and
 `read_fort14` followed by `to_fort14` returns them unchanged. ADCIRC closes a
 ring with code 1 itself, so an unedited file still describes the same walls.
 
+The conversion below also repairs a boundary section that holds the node numbers
+of another mesh, a fault of 1.0.6 to 1.2.0.
+
 Convert an old file before you add an open boundary to it, or before you use it with
 tools that tell coast from islands by the code, such as SCHISM with WWM,
 adcircpy, pyschism, OCSMesh or ADMESH+. Do not use this on files with open
