@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -174,11 +175,16 @@ def test_same_mesh_as_port_enpac(pinned, force_step):
     _assert_same(port.distmesh2d(*args, **kw), accel.distmesh2d(*args, **kw))
 
 
-def test_same_mesh_without_numba_and_no_note():
-    """The loop needs no Numba, so a missing one changes nothing and warns about nothing."""
+@pytest.mark.parametrize("case", ["no_numba", "unwritable_cache"])
+def test_same_mesh_and_no_note(case, tmp_path):
+    """The loop needs no Numba, so neither a missing one nor a cache directory that
+    cannot be created changes the mesh, hangs, or warns."""
+    (tmp_path / "file").touch()
+    env = {**os.environ, "NUMBA_CACHE_DIR": str(tmp_path / "file" / "cache")}
     code = (
-        "import sys, os, warnings; sys.modules['numba'] = None; warnings.simplefilter('error')\n"
-        "import numpy as np, admesh\n"
+        "import sys, os, warnings; warnings.simplefilter('error')\n"
+        + ("sys.modules['numba'] = None\n" if case == "no_numba" else "")
+        + "import numpy as np, admesh\n"
         "from admesh.loaders import _domain_from_polygon\n"
         "a = np.linspace(0, 2 * np.pi, 40, endpoint=False)\n"
         "dom = _domain_from_polygon([np.c_[np.cos(a), np.sin(a)]])\n"
@@ -190,4 +196,4 @@ def test_same_mesh_without_numba_and_no_note():
         "assert np.array_equal(out[0].elements, out[1].elements)\n"
         "assert 'admesh._accel.distmesh2d' in sys.modules\n"
     )
-    subprocess.run([sys.executable, "-c", code], check=True, timeout=120)
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=120, env=env)
