@@ -2,6 +2,7 @@
 
 import io
 
+import numpy as np
 import pytest
 
 import admesh
@@ -68,3 +69,21 @@ def test_triangulate_slug_without_token_names_slug(monkeypatch):
     monkeypatch.delenv("VALENCE_TOKEN", raising=False)
     with pytest.raises(rc.RegistryAuthError, match="some-slug"):
         admesh.triangulate("some-slug", h_max=0.5)
+
+
+def test_registry_mesh_with_mixed_element_winding(monkeypatch, fort14_bytes):
+    """The boundary walk failed: "Mesh has no boundary"."""
+    lines = fort14_bytes.decode().splitlines()
+    n_elements, n_nodes = map(int, lines[1].split())
+    for k in range(2 + n_nodes, 2 + n_nodes + n_elements, 2):
+        eid, three, a, b, c = lines[k].split()
+        lines[k] = f"{eid} {three} {c} {b} {a}"
+    mixed = "\n".join(lines).encode()
+
+    monkeypatch.setattr(rc, "fetch_mesh", lambda name: (fort14_bytes, dict(HASHES)))
+    want = load_domain_from_registry("X")
+    monkeypatch.setattr(rc, "fetch_mesh", lambda name: (mixed, dict(HASHES)))
+    got = load_domain_from_registry("X")
+    pts = np.random.default_rng(0).uniform(-0.5, 1.5, (200, 2))
+    np.testing.assert_allclose(got.sdf(pts), want.sdf(pts), rtol=0, atol=1e-9)
+    assert len(got.pts) == len(want.pts)

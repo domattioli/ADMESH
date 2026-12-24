@@ -8,6 +8,7 @@ the base URL defaults to the public Valence API and can be overridden with
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -63,6 +64,12 @@ def _config() -> tuple[str, str]:
             f"Valence registry needs a token. Set the {_TOKEN_VAR} "
             "environment variable."
         )
+    if not (token.isascii() and token.isprintable()):
+        # http.client rejects such a header with an error that quotes the token.
+        raise RegistryAuthError(
+            f"{_TOKEN_VAR} holds a line break or another character that a "
+            "token cannot contain. Copy the token again."
+        )
     base = os.environ.get(_URL_VAR, "").strip() or _DEFAULT_BASE_URL
     _check_base_url(base)
     return base.rstrip("/"), token
@@ -73,7 +80,14 @@ _LOCAL_HTTP_HOSTS = ("localhost", "127.0.0.1")
 
 def _check_base_url(base: str) -> None:
     """Allow https only; allow http for localhost and 127.0.0.1 (tests)."""
-    parts = urllib.parse.urlsplit(base)
+    try:
+        parts = urllib.parse.urlsplit(base)
+        _ = parts.port  # raises ValueError when the port is not a number
+        valid = not re.search(r"\s", base)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise RegistryError(f"{_URL_VAR} is not a valid URL.")
     scheme = parts.scheme.lower()
     if scheme == "https" and parts.hostname:
         return
@@ -87,9 +101,10 @@ def _check_base_url(base: str) -> None:
 
 def _get(path: str) -> bytes:
     base, token = _config()
-    req = urllib.request.Request(
-        base + path, headers={"Authorization": f"Bearer {token}", "User-Agent": "admesh-registry/1"}
-    )
+    req = urllib.request.Request(base + path, headers={"User-Agent": "admesh-registry/1"})
+    # Unredirected: urllib copies ordinary headers to whatever host, http
+    # included, a redirect names.
+    req.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(req, timeout=_TIMEOUT_S) as resp:  # nosec B310 - https enforced
             return resp.read()
@@ -121,7 +136,13 @@ def _get(path: str) -> bytes:
         raise RegistryUnavailableError(
             f"Valence registry API unavailable (HTTP {code})."
         ) from None
-    except (urllib.error.URLError, socket.timeout, TimeoutError, OSError):
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,  # cut-off body, non-HTTP answer
+        socket.timeout,
+        TimeoutError,
+        OSError,
+    ):
         raise RegistryUnavailableError(
             "Valence registry API unavailable: connection failed or timed out."
         ) from None
