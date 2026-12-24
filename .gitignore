@@ -197,3 +197,5 @@ docs/introspections/
 
 # Cloudflare Pages build output (scripts/build_web.py)
 web_dist/
+
+*.pkl
