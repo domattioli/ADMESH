@@ -4,7 +4,7 @@ Checked on 2026-12-24 against `development` at 676dcb2. This report changes no c
 
 **How it was checked.** Neither MATLAB nor Octave is available here. Each MATLAB formula was
 transcribed into a scratch script and run on the same input as the Python function. Results marked
-"MATLAB" come from those transcriptions, not from MATLAB.
+"MATLAB" come from those transcriptions, not from MATLAB. The scripts are not in the repository.
 
 **Not checked.** The files in `src/matlab/admesh_library/` were not compared with the pinned commit
 `19b2eb9`, because this session has no access to `domattioli/QuADMesh-MATLAB`.
@@ -17,6 +17,23 @@ here are locked ports.
 **Reach of the default call.** `triangulate()` without a size field uses none of the size-field stages.
 Its solver is `distmesh2d` in `P/distmesh.py`, a canonical Persson version that is not a port of an
 ADMESH MATLAB file.
+
+## Summary
+
+| Section | Difference | Size of the effect | Recommendation |
+|---|---|---|---|
+| 1 | `build_h` does not limit the size gradient far from the boundary | Up to 10x too steep with a depth step; mesh of 473 instead of 879 nodes | Fix |
+| 2a | An empty medial axis counts as `hmax`, not infinity | 74 instead of 55 nodes on a disk | Fix |
+| 2b | Zhang-Suen thinning replaces `bwmorph` | Mean `h` within 7% of exact in channels | Document |
+| 3a | `ttol` is 0.5, the MATLAB driver uses 0.01 | Lower minimum quality in 5 of 8 cases, `PTS` path only | Fix, low priority |
+| 3b | The iteration counter starts at 0 | One of 8 meshes changed | Leave |
+| 3c | Boundary cleanup repeats | Not reproduced in a mesh | Document |
+| 4a | The grid can have one node past the box | None measured (2e-15) | Document |
+| 4b | The grid is not padded by `hmax` | Minimum quality 0.08 to 0.33 instead of 0.20 to 0.72 with `build_h` | Fix |
+| 4c | Curvature uses a 4th-order stencil | More accurate on disks; too fine in channels 4 cells wide | Document |
+| 4d | `lsqr` at default tolerance replaces `\` | Up to 1e-4 on depths of 46 to 80 | Fix, low priority |
+
+None of these changes a default `triangulate()` mesh.
 
 ## 1. The gradient limiter skips the deep interior
 
@@ -216,8 +233,162 @@ and its minimum quality went from 0.65 to 0.69 with the MATLAB count.
 exposes two more. MATLAB keeps 4 triangles, Python keeps 2.
 
 **Effect on real meshes: not reproduced.** One pass and repeated passes gave the same mesh in all eight cases
-above. The step also runs in the default `triangulate()` (`P/distmesh.py:300`). In 100 default calls (5 domains,
-2 sizes, 5 seeds, both boundary modes) it removed no triangle at all.
+above. The step also runs in the default `triangulate()` (`P/distmesh.py:300`). In 100 `triangulate()`
+calls (5 domains, 2 sizes, 5 seeds, both boundary modes) it removed no triangle at all.
 
 **Recorded?** In the docstring of `_boundary_cleanup`, not in `docs/PORTING_NOTES.md`.
 **Recommendation: document as intended.**
+
+## 4. Background grid, curvature and gap filling
+
+### 4a. One node past the box
+
+| | Source | Line |
+|---|---|---|
+| MATLAB | `M/02_Create_Background_Grid/CreateBackgroundGrid.m:54` | `[X,Y] = meshgrid(xmin:delta:xmax,ymin:delta:ymax);` |
+| Python | `P/background_grid.py:92`, `P/distance.py:42` | `xs = np.arange(xmin, xmax + 0.5 * delta, delta)` |
+
+The MATLAB range stops at or before `xmax`. The Python range goes one node further when the last partial
+cell is longer than half a cell.
+
+```text
+length 1.2,  spacing 0.7    MATLAB  2 nodes, last 0.70    Python  3 nodes, last 1.40
+length 1.03, spacing 0.05   MATLAB 21 nodes, last 1.00    Python 22 nodes, last 1.05
+length 1.2,  spacing 0.5    3 nodes in both
+```
+
+**Size of the effect.** On a grid padded as in MATLAB, the extra node changed `h` inside the domain by at most
+2e-15 (L, dumbbell and disk with `build_h`, spacing 0.047). On the unpadded Python grid it is useful, because it
+covers the edge of the box (see 4b).
+
+**Reach.** Every caller of `eval_sdf_grid`: `build_h`, `medial_method="grid"`, `channel_refine=True` with
+`boundary="free"`, and `PTS.from_domain`. Default `triangulate()`: no.
+
+**Recorded?** Partly. `docs/PORTING_NOTES.md` (stage 02) records the substitution, but says that it reproduces
+MATLAB's inclusive range. That fails when the last partial cell is longer than half a cell. The matching count
+in the note is for one unit-square fixture.
+
+**Recommendation: document as intended.** This corrects the earlier claim, which rated the extra node as a
+defect. The missing padding matters, not the extra node.
+
+### 4b. No padding around the box
+
+| | Source | Line |
+|---|---|---|
+| MATLAB | `M/02_Create_Background_Grid/CreateBackgroundGrid.m:42-45` | `xmin = min(points(:,1))-hmax;` and the same for the other three sides |
+| Python | `P/mesh_size.py:275` | `X, Y, D = eval_sdf_grid(domain.fd, domain.bbox, delta)` |
+| Python | `P/mesh_size.py:341` | `bounds_error=False, fill_value=hmax` |
+
+MATLAB builds the grid on a box that is larger by `hmax` on every side. `build_h` uses the bare box. Any point
+outside the last grid node then gets `h = hmax`. The mesh solver asks for such points, because nodes can
+leave the domain before they are pulled back. The outermost grid cells are also never gradient limited.
+
+**Small example.** Channel of length 1.06 and width 0.1, `build_h(base=0.2, medial_scale=0.1)`, at a point 0.004
+from the right end. The spacing is 0.05, so the last grid node is at 1.05.
+
+```text
+Python                      h = 0.200
+Python, padded by hmax      h = 0.026
+```
+
+**Size of the effect.** `build_h(base=0.2, medial_scale=0.1, curvature_scale=0.1)` with its default spacing, mesh
+from `admesh._stages.routine.triangulate(h0=0.025)`. Minimum quality for seeds 0 to 4:
+
+| Domain | Python | Padded by `hmax` |
+|---|---|---|
+| L shape | 0.15 0.15 0.13 0.15 0.08 | 0.68 0.71 0.72 0.64 0.60 |
+| Dumbbell | 0.16 0.18 0.12 0.16 0.16 | 0.69 0.71 0.63 0.68 0.70 |
+| L shape, turned 20 degrees | 0.15 0.29 0.32 0.15 0.33 | 0.20 0.59 0.53 0.59 0.47 |
+| Dumbbell, turned 20 degrees | 0.16 0.08 0.22 0.22 0.23 | 0.64 0.53 0.57 0.60 0.65 |
+
+Node counts are about the same in both columns. For the two unturned domains, moving outside points
+back into the box before the lookup gives the same gain (0.58 to 0.73). So the fill value is the cause there.
+For the turned domains that change does nothing, and only padding helps.
+
+**Reach.**
+
+- Default `triangulate()`: no.
+- `build_h`: yes, as shown.
+- `channel_refine=True` with `boundary="free"`: the mesh changes, but quality showed no clear gain. Over the same
+  domains and seeds, the minimum quality was 0.17 to 0.59 without padding and 0.17 to 0.64 with it.
+- `channel_refine=True` with the default `boundary="fixed"`: no, not for polygon domains.
+- `medial_method="grid"`: this path also uses the bare box, but moves outside points to the edge of the grid.
+  One seed on the two turned domains gave 249 and 498 nodes without padding, 255 and 516 with it.
+
+**Recorded?** No. The stage 02 note covers only the padding of `create_background_grid`, which `build_h`
+does not call.
+
+**Recommendation: fix.** Pad the box by `hmax` inside `build_h`. Of all the differences in this report, this one
+does the most harm to mesh quality. It was missing from the earlier audit report.
+
+### 4c. A higher-order curvature stencil
+
+| | Source | Line |
+|---|---|---|
+| MATLAB | `M/04_Curvature_Function/CurvatureFunction.m:50` | `kappa = abs(divergence(X,Y,gradD.x./m,gradD.y./m));` |
+| Python | `P/curvature.py:142-144` | `dnx_dx, _ = grad_sdf(nx, delta)`, `_, dny_dy = grad_sdf(ny, delta)`, `kappa = np.abs(dnx_dx + dny_dy)` |
+
+`divergence` uses 2nd-order differences over 3 cells. `grad_sdf` uses 4th-order differences over 5 cells.
+
+**Size of the effect on disks.** Largest curvature error in the band `|D| <= 2*hmin`, with `hmin = 0.025`,
+`hmax = 0.2`, `K = 20`:
+
+| Radius | Spacing | Python | MATLAB | `h`, Python / MATLAB |
+|---|---|---|---|---|
+| 1.0 | 0.05 | 0.00% | 0.20% | 0.999 to 1.002 |
+| 0.3 | 0.05 | 0.40% | 2.81% | 0.988 to 1.019 |
+| 0.3 | 0.025 | 0.03% | 0.66% | 0.997 to 1.005 |
+| 0.1 | 0.025 | 12.3% | 12.9% | 0.998 to 1.000 |
+| 0.1 | 0.0125 | 1.2% | 4.8% | 0.992 to 1.000 |
+
+**Size of the effect in narrow channels.** The direction to the boundary flips at the centreline of a channel.
+Both stencils read that flip as high curvature, and the wider one reads it from further away. Straight
+channels, true curvature 0, `build_h(base=0.2, curvature_scale=0.1)` with its default spacing 0.05. The mean
+`h` in the middle section should be close to the 0.18 of the wide channels:
+
+| Width | Python | Python, padded | MATLAB formula, padded |
+|---|---|---|---|
+| 0.10 | 0.025 | 0.026 | 0.027 |
+| 0.15 | 0.084 | 0.027 | 0.028 |
+| 0.20 | 0.078 | 0.044 | 0.158 |
+| 0.25 | 0.172 | 0.079 | 0.173 |
+| 0.30 | 0.177 | 0.179 | 0.179 |
+
+So a channel 4 cells wide gets elements about half the size that MATLAB would give. Channels 2 to 3 cells wide are
+too fine in both.
+
+**Reach.** Default `triangulate()`: no. `medial_method="grid"`: no. `build_h(curvature_scale=...)`: yes.
+`channel_refine=True`: only with `boundary="free"`.
+
+**Recorded?** No. The comment at `P/curvature.py:140-141` says that `docs/PORTING_NOTES.md` has a note. It has none.
+
+**Recommendation: document as intended**, and mention the narrow channels. The fix in 4b makes this effect
+larger at widths of 0.15 to 0.25, so measure the two together.
+
+### 4d. Gap filling with a loose solver tolerance
+
+| | Source | Line |
+|---|---|---|
+| MATLAB | `M/13_In_Paint_NaNs/inpaint_nans.m:189` | `B(nan_list(:,1))=fda(k,nan_list(:,1))\rhs(k);` |
+| Python | `P/inpaint.py:154` | `x = lsqr(sub, sub_rhs)[0]` |
+
+`\` solves the least-squares system directly. `lsqr` iterates and stops at a relative tolerance of 1e-6.
+
+**Size of the effect.** Square block of missing cells in a smooth depth field with values from 46 to 80,
+compared with a direct least-squares solution of the same system:
+
+| Block | Largest error |
+|---|---|
+| 3 by 3 | 9e-14 |
+| 10 by 10 | 4e-6 |
+| 20 by 20 | 2e-5 |
+| 40 by 40 | 1e-4 |
+
+These errors do not matter for a mesh. They are above the repository's reference tolerance of 1e-8 for blocks
+from 10 by 10 up. With `atol=1e-12, btol=1e-12` the 40 by 40 error falls to 5e-11.
+
+**Reach.** Only `build_h(bathymetry=...)` when the bathymetry has missing values on the grid.
+
+**Recorded?** No. The 2026-06-13 note about this module covers another defect.
+
+**Recommendation: fix, low priority.** Tighten the two tolerances.
