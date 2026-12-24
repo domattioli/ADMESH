@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import json
 import pathlib
+from collections import Counter
 from itertools import pairwise
 
 import numpy as np
@@ -88,7 +90,7 @@ def test_physical_group_label_mapping() -> None:
 
     # Each label's canonical name appears in the $PhysicalNames block.
     text = buf.getvalue()
-    for label in ("open_0", "mainland_0", "island_0", "mainland_flux_0"):
+    for label in ("open_0", "island_slip_0", "island_0", "mainland_flux_0"):
         assert f'"{label}"' in text
 
     buf.seek(0)
@@ -120,7 +122,7 @@ def test_repeated_label_segments_stay_distinct() -> None:
     buf = io.StringIO()
     write_msh(mesh, buf)
     text = buf.getvalue()
-    assert '"mainland_0"' in text and '"mainland_1"' in text
+    assert '"island_slip_0"' in text and '"island_slip_1"' in text
 
     buf.seek(0)
     rt = read_msh(buf)
@@ -247,6 +249,40 @@ def test_code_and_block_survive_independently(bc_type, is_open) -> None:
     """A land segment with code 0 must not come back as open ocean."""
     rt = _roundtrip(_square_mesh(boundaries=[_seg([0, 1, 2], bc_type, is_open)]))
     _assert_boundaries_equal([_seg([0, 1, 2], bc_type, is_open)], rt.boundaries)
+
+
+@pytest.mark.parametrize(
+    ("label", "code", "is_open"),
+    [
+        ("open", 0, True), ("open_bc1", 1, True),
+        ("mainland", 1, False), ("bc0", 0, False),  # written by older versions
+        ("island", 11, False), ("mainland_flux", 20, False), ("bc24", 24, False),
+        ("land", 0, False), ("island_slip", 1, False),
+    ],
+)
+def test_labels_of_old_and_new_files_are_read(label, code, is_open) -> None:
+    text = _msh(["1 2 7 7 1 2", "1 2 7 7 2 3"], names=(f'1 7 "{label}_0"',))
+    _assert_boundaries_equal(
+        [_seg([0, 1, 2], code, is_open)], read_msh(io.StringIO(text)).boundaries
+    )
+
+
+def test_every_boundary_edge_of_a_generated_mesh_is_a_line(tmp_path) -> None:
+    """Rings used to lose their closing edge in the file."""
+    square = [[0, 0], [10, 0], [10, 10], [0, 10]]
+    island = [[4, 4], [4, 6], [6, 6], [6, 4]]
+    (tmp_path / "bay.json").write_text(json.dumps({"rings": [square, island]}))
+    mesh = admesh.triangulate(tmp_path / "bay.json", h_max=1.0, max_iter=60, seed=0)
+    mesh.to_msh(tmp_path / "bay.msh")
+    text = (tmp_path / "bay.msh").read_text()
+
+    elements = [line.split() for line in text.split("$Elements\n")[1].splitlines()[1:-1]]
+    lines = sorted(tuple(sorted(map(int, e[-2:]))) for e in elements if e[1] == "1")
+    sides = Counter(
+        tuple(sorted(side)) for a, b, c in mesh.elements + 1 for side in ((a, b), (b, c), (c, a))
+    )
+    assert lines == sorted(side for side, count in sides.items() if count == 1)
+    assert '"land_0"' in text and '"island_slip_0"' in text
 
 
 def test_real_mesh_keeps_its_open_boundary_count() -> None:

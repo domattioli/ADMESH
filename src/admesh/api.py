@@ -351,12 +351,14 @@ class Mesh:
         if self.boundaries:
             lines.append(f"  boundaries: {self.n_boundaries} segments")
             for i, seg in enumerate(self.boundaries):
-                if isinstance(seg.bc_type, BoundaryType):
-                    label = seg.bc_type.name
-                else:
-                    label = f"code={int(seg.bc_type)}"
+                code = int(seg.bc_type)
+                label = f"code={code}"
+                if code == 0 and not seg.is_open:
+                    label = f"LAND {label}"  # the member for 0 is named OPEN
+                elif isinstance(seg.bc_type, BoundaryType):
+                    label = f"{seg.bc_type.name} {label}"
                 lines.append(
-                    f"    [{i}] {label:<13} ({seg.node_ids.size} nodes)"
+                    f"    [{i}] {label:<21} ({seg.node_ids.size} nodes)"
                 )
         else:
             lines.append("  boundaries: none")
@@ -502,6 +504,12 @@ class _SourceMeshSegments(tuple[BoundarySegment, ...]):
     __slots__ = ()
 
 
+def _signed_area(ring: np.ndarray) -> float:
+    """Area of a ring of points: positive when it runs counterclockwise."""
+    x, y = (ring - ring[0]).T
+    return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+
+
 def _polygon_from_rings(rings: "list[np.ndarray]") -> "Polygon | MultiPolygon":
     """Polygon of a mesh from its boundary rings, sorted by area, largest first.
 
@@ -512,11 +520,7 @@ def _polygon_from_rings(rings: "list[np.ndarray]") -> "Polygon | MultiPolygon":
     import shapely
     from shapely.geometry import MultiPolygon, Polygon
 
-    def signed_area(ring: np.ndarray) -> float:
-        x, y = (ring - ring[0]).T
-        return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
-
-    areas = [signed_area(ring) for ring in rings]
+    areas = [_signed_area(ring) for ring in rings]
     parts = [k for k, area in enumerate(areas) if area > 0.0]
     if len(parts) < 2:
         return Polygon(rings[0], rings[1:])
@@ -711,6 +715,32 @@ def _derive_boundary_segments(
         BoundarySegment(
             node_ids=np.asarray(ring, dtype=np.int64),
             bc_type=default_bc,
+            is_open=False,
+        )
+        for ring in rings
+    )
+
+
+def _coast_and_islands(
+    rings: tuple[BoundarySegment, ...], nodes: np.ndarray
+) -> tuple[BoundarySegment, ...]:
+    """Boundary rings as a mesh reports them: coast code 0, islands code 1, closed.
+
+    The mesh lies to the left of a ring, so a counterclockwise ring is the
+    outer coast of a part and a clockwise ring is an island. The order of the
+    rings cannot tell: a mesh may have several parts. A ring that touches
+    itself at a pinch node gets one code, from the sign of its whole area.
+    So parts that hang together at single nodes share one coast, code 0, and a
+    hole with a part in it that touches the rim at a node is one island, code 1.
+
+    Every ring repeats its first node at the end. ADCIRC closes only island
+    codes itself; with code 0 the last edge would stay without a boundary.
+    See ``docs/research/fort14-boundary-codes.md``.
+    """
+    return tuple(
+        BoundarySegment(
+            node_ids=np.append(ring.node_ids, ring.node_ids[0]),
+            bc_type=BoundaryType(0 if _signed_area(nodes[ring.node_ids]) > 0.0 else 1),
             is_open=False,
         )
         for ring in rings
@@ -1843,9 +1873,10 @@ def triangulate(
 
     # Derive boundary segments. If the caller pre-declared bc_segments
     # on the Domain, pass them through verbatim — they're the user's
-    # contract about the output. Otherwise default-label every closed
-    # boundary ring as MAINLAND. The segments Domain.from_mesh(old_mesh)
+    # contract about the output. Otherwise label the outer coast of each part
+    # 0 and every island 1. The segments Domain.from_mesh(old_mesh)
     # recovers hold node ids of the old mesh and are never passed through.
+    boundaries: tuple[BoundarySegment, ...] = ()
     if (
         api_domain
         and api_domain.bc_segments
@@ -1875,9 +1906,8 @@ def triangulate(
                     UserWarning,
                     stacklevel=2
                 )
-            boundaries = _derive_boundary_segments(elements, nodes)
-    else:
-        boundaries = _derive_boundary_segments(elements, nodes)
+    if not boundaries:
+        boundaries = _coast_and_islands(_derive_boundary_segments(elements, nodes), nodes)
 
     return Mesh(
         nodes=nodes if _origin is None else nodes + _origin,

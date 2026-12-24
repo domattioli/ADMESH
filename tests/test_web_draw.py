@@ -215,7 +215,10 @@ def test_worker_python_meshes_a_drawing(tmp_path):
         "positive_area": True, "inside_domain": True, "watertight": True,
     }
     (tmp_path / "from_page.14").write_text(result["fort14"])
-    assert admesh.read_fort14(tmp_path / "from_page.14").n_boundaries == 2
+    (tmp_path / "from_page.msh").write_text(result["msh"])
+    for mesh in (admesh.read_fort14(tmp_path / "from_page.14"), admesh.read_msh(tmp_path / "from_page.msh")):
+        assert [int(s.bc_type) for s in mesh.boundaries] == [0, 1]  # coast, island
+        assert all(s.node_ids[0] == s.node_ids[-1] and not s.is_open for s in mesh.boundaries)
 
 
 def test_page_has_every_script_and_element_the_code_uses():
