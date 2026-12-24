@@ -163,7 +163,8 @@ def test_ids_that_come_back_later_are_named_and_the_caller_gets_the_warning(tmp_
 
 @pytest.mark.parametrize("rest", [[], ["0", "0", "1", "5", "5 0", "1", "2", "3", "4", "1"]])
 @pytest.mark.parametrize(
-    "ids", [("0 3 1 2 3", "0 3 1 3 4"), ("1 3 1 2 3", "+0 3 1 3 4 7"), ("0.0 3 1 2 3", "0.0 3. 1.0 3.0 4.0")]
+    "ids", [("0 3 1 2 3", "0 3 1 3 4"), ("1 3 1 2 3", "+0 3 1 3 4 7"), ("0.0 3 1 2 3", "0.0 3. 1.0 3.0 4.0"),
+            ("0 3 +1 +2 +3", "0 +3. +1 03 +4")]
 )
 def test_an_element_behind_the_last_one_is_not_a_count_of_open_boundaries(ids: tuple[str, str], rest: list[str]) -> None:
     rows = [*ids, *rest]

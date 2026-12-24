@@ -260,6 +260,14 @@ def _weir_file(tmp_path: Path) -> Path:
     return path
 
 
+def test_the_warning_about_incomplete_rows_points_at_the_caller_of_a_loader(tmp_path) -> None:
+    path = tmp_path / "weir.14"
+    path.write_text(_fort14((24, [ROWS[24][0], "2 5"]), (23, ROWS[23])), encoding="utf-8")
+    with pytest.warns(UserWarning) as caught:
+        admesh.load_domain_from_fort14(path)
+    assert [w.filename for w in caught if "unreadable columns" in str(w.message)] == [__file__]
+
+
 @pytest.mark.parametrize(
     "step",
     [

@@ -16,7 +16,6 @@ import io
 import math
 import os
 import re
-import warnings
 from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
@@ -116,6 +115,15 @@ def _parse_int(token: str, cursor: _Cursor, expected: str) -> int:
         if re.fullmatch(r"[+-]?[0-9]{1,18}\.0*", token or ""):
             return int(token.partition(".")[0])
         raise cursor.fail(expected, token) from None
+
+
+def _is_element_row(line: str, cursor: _Cursor) -> bool:
+    """True if ``line`` starts like a triangle: an id, the count 3 and three node numbers."""
+    try:
+        row = [_parse_int(token, cursor, "") for token in line.split()[:5]]
+    except Fort14ParseError:
+        return False
+    return len(row) == 5 and row[1] == 3
 
 
 def _parse_count(token: str, cursor: _Cursor, expected: str) -> int:
@@ -288,7 +296,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
         ends_after_elements = cursor.at_end()
         if not ends_after_elements:
             n_open_segs_line = cursor.next_line("'NOPE' open-segment count")
-            if re.match(r"\s*[+-]?\d+(\.0*)?\s+3(\.0*)?(\s+\d+(\.0*)?){3}(\s|$)", n_open_segs_line):
+            if _is_element_row(n_open_segs_line, cursor):
                 # One more element. With the id 0, a count of zero would hide the rest of them.
                 raise cursor.fail(f"'NOPE' open-segment count after {n_elements} elements", n_open_segs_line)
             n_open_segs = _parse_count(n_open_segs_line.split()[0], cursor, "integer NOPE")
@@ -399,13 +407,11 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
         if unreadable:
             codes = ", ".join(str(code) for code in sorted({code for code, _ in unreadable}))
             rows = "1 row" if len(unreadable) == 1 else f"{len(unreadable)} rows"
-            warnings.warn(
+            _warn_caller(
                 f"read_fort14 found {rows} of weir, pipe or periodic boundaries (IBTYPE {codes}) "
                 f"with missing or unreadable columns, the first at line {unreadable[0][1]}. The "
                 "segments concerned keep their node ids only, without paired nodes, heights and "
-                "coefficients, and a file written from this mesh does not contain them.",
-                UserWarning,
-                stacklevel=2,
+                "coefficients, and a file written from this mesh does not contain them."
             )
 
         if renumbered is not None:
