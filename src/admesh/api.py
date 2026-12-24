@@ -240,12 +240,14 @@ class Mesh:
         if self.boundaries:
             lines.append(f"  boundaries: {self.n_boundaries} segments")
             for i, seg in enumerate(self.boundaries):
-                if isinstance(seg.bc_type, BoundaryType):
-                    label = seg.bc_type.name
-                else:
-                    label = f"code={int(seg.bc_type)}"
+                code = int(seg.bc_type)
+                label = f"code={code}"
+                if code == 0 and not seg.is_open:
+                    label = f"LAND {label}"  # the member for 0 is named OPEN
+                elif isinstance(seg.bc_type, BoundaryType):
+                    label = f"{seg.bc_type.name} {label}"
                 lines.append(
-                    f"    [{i}] {label:<13} ({seg.node_ids.size} nodes)"
+                    f"    [{i}] {label:<21} ({seg.node_ids.size} nodes)"
                 )
         else:
             lines.append("  boundaries: none")

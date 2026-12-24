@@ -170,6 +170,19 @@ def test_labelling_leaves_nodes_and_triangles_alone(monkeypatch, boundary) -> No
         np.testing.assert_array_equal(ring.node_ids[:-1], open_ring.node_ids)
 
 
+def test_printed_mesh_tells_the_coast_from_open_ocean() -> None:
+    mesh = _bay()
+    coast, island = mesh.boundaries
+    ocean = BoundarySegment(coast.node_ids[:3], BoundaryType.OPEN, True)
+
+    lines = str(dataclasses.replace(mesh, boundaries=(ocean, coast, island))).splitlines()
+
+    words = [line.split() for line in lines if line.startswith("    [")]
+    assert [w[:3] for w in words] == [
+        ["[0]", "OPEN", "code=0"], ["[1]", "LAND", "code=0"], ["[2]", "MAINLAND", "code=1"],
+    ]
+
+
 # --- Every way to a fort.14 file ----------------------------------------------
 
 
