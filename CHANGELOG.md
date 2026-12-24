@@ -7,9 +7,9 @@ All notable changes to this project will be documented in this file.
 ## [1.3.0] - 2026-12-24
 
 ### What you must do
-- **Old `.msh` files with depths.** `.msh` files now hold [depth](docs/api/io.md#depth), positive down, like `fort.14` and CHILmesh. ADMESH 1.2.0 and earlier wrote elevation, the opposite sign. Read those files with `read_msh(path, z="elevation")`. `read_msh` warns about a file that does not say its sign. `Mesh.bathymetry` is still elevation, positive up.
+- **Old `.msh` files with depths.** `.msh` files now hold [depth](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#depth), positive down, like `fort.14` and CHILmesh. ADMESH 1.2.0 and earlier wrote elevation, the opposite sign. Read those files with `read_msh(path, z="elevation")`. `read_msh` warns about a file that does not say its sign. `Mesh.bathymetry` is still elevation, positive up.
 - **Boundary sections to write again.** In 1.0.6, 1.1.0 and 1.2.0, `triangulate()` could write the boundary node numbers of the old mesh into the new one, usually when the new mesh was finer. This concerns domains from `Domain.from_mesh` or a registry name. Earlier releases were not checked. Nodes and triangles were right. Make such meshes again, and write their `fort.14` and `.msh` files again.
-- **Boundary code 0 for the coast.** `triangulate()` gives the outer coast ADCIRC code 0 (before: 1); islands keep code 1. Every ring repeats its first node as its last node. Segments declared in `Domain.bc_segments` do not change. Old files still load. [Convert](docs/api/io.md#boundary-codes-of-generated-meshes) an old file if you add an open boundary to it, or use it with ADMESH+, adcircpy, pyschism, OCSMesh or SCHISM with WWM.
+- **Boundary code 0 for the coast.** `triangulate()` gives the outer coast ADCIRC code 0 (before: 1); islands keep code 1. Every ring repeats its first node as its last node. Segments declared in `Domain.bc_segments` do not change. Old files still load. [Convert](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#boundary-codes-of-generated-meshes) an old file if you add an open boundary to it, or use it with ADMESH+, adcircpy, pyschism, OCSMesh or SCHISM with WWM.
 - **Code that must change.**
   - If it joins the last node of a segment to the first, for example with `np.roll`, drop the repeated node first.
   - Find open ocean with `segment.is_open`, not `bc_type == BoundaryType.OPEN`: code 0 is also the coast.
@@ -40,7 +40,7 @@ All notable changes to this project will be documented in this file.
 - `BoundaryType` names `OUTER_COAST` (0), `ISLAND_FREE_SLIP` (1), `ISLAND_NO_SLIP` (11) and `OUTER_COAST_NATURAL` (20). The old names stay.
 - `read_fort14` and `write_fort14` keep the data of weirs (IBTYPE 3, 13, 23, 4, 24, 64), pipes (5, 25) and periodic boundaries (94), in the new `BoundarySegment` fields `back_nodes`, `heights` and `coeffs`. NVEL counts the paired nodes of weirs and pipes again. A row that lacks a column gives a warning, and its segment keeps the node ids only.
 - The browser app can draw a domain with islands, mesh it, and download `fort.14`, `.msh` or JSON (#242).
-- `admesh.description` builds a mesh and `fort.14` from a [JSON description](docs/domain-description.md) of a coastal shape (#241).
+- `admesh.description` builds a mesh and `fort.14` from a [JSON description](https://github.com/domattioli/ADMESH/blob/main/docs/domain-description.md) of a coastal shape (#241).
 - `admesh.viz.to_chilmesh` passes on depths and boundary segments. The `viz` extra accepts CHILmesh 2.
 
 ### Changed meshes
@@ -52,7 +52,7 @@ The mesh can differ from before for:
 - `h_min` without `h_max`. It refined only the boundary.
 - `medial_method`. `"octree"` and `"vdt"` refine narrow channels that they missed. With `"vdt"`, channels narrower than 0.3 times `h_max` can still keep coarse spots.
 - `channel_refine=True`. With `boundary="free"` a disk of radius 1 with `h_max=0.2` has 88 nodes instead of 3699.
-- `build_h`. A grid spacing far below `hmax` needs more memory. With `curvature_scale`, channels 4 to 5 grid cells wide get elements 3 to 4 times smaller than the MATLAB formula gives ([porting notes](docs/PORTING_NOTES.md)).
+- `build_h`. A grid spacing far below `hmax` needs more memory. With `curvature_scale`, channels 4 to 5 grid cells wide get elements 3 to 4 times smaller than the MATLAB formula gives ([porting notes](https://github.com/domattioli/ADMESH/blob/main/docs/PORTING_NOTES.md)).
 - `simplify`, `background="octree"` and `balance_valence_triangles`.
 
 ### Faster

@@ -1,7 +1,7 @@
 """Domain loading utilities for TOML, fort.14, and JSON formats.
 
 Provides loaders to construct Domain objects from file-based domain definitions
-compatible with ADMESH-Domains registry format.
+compatible with the Valence registry format.
 """
 
 from __future__ import annotations

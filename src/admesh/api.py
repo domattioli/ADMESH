@@ -930,7 +930,7 @@ def _load_domain_from_source(source: str | "os.PathLike[str]") -> Domain:
     Parameters
     ----------
     source : str or os.PathLike
-        File path or mesh_id string (from ADMESH-Domains registry).
+        File path or mesh_id string (from the Valence registry).
 
     Returns
     -------
