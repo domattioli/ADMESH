@@ -13,6 +13,7 @@ import pytest
 
 import admesh
 from admesh.api import Domain
+from admesh.loaders import _domain_from_polygon
 
 
 def _unit_square_domain() -> Domain:
@@ -47,17 +48,15 @@ def test_from_mesh_no_bathymetry_is_none():
 
 
 def test_from_mesh_bathymetry_populated():
-    """from_mesh extracts a NearestNDInterpolator when mesh carries bathymetry."""
-    from scipy.interpolate import NearestNDInterpolator
+    """from_mesh interpolates linearly in the triangles when the mesh carries bathymetry."""
     sq = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=float)
     nodes = np.vstack([sq, [[0.5, 0.5]]])
     elems = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]], dtype=np.int64)
     bathy = np.array([1.0, 2.0, 3.0, 4.0, 2.5])
     mesh = admesh.Mesh(nodes=nodes, elements=elems, bathymetry=bathy)
     dom = Domain.from_mesh(mesh)
-    assert isinstance(dom.bathymetry, NearestNDInterpolator)
-    q = dom.bathymetry(np.array([[0.5, 0.5]]))
-    assert np.isfinite(q).all()
+    q = dom.bathymetry(np.array([[0.5, 0.5], [1.0, 0.0], [0.5, 0.0], [0.5, 0.25]]))
+    np.testing.assert_allclose(q, [2.5, 2.0, 1.5, 2.0])
 
 
 # --- Step 3: triangulate() wires build_h (DEFERRED — see module docstring) --
@@ -82,3 +81,23 @@ def test_triangulate_calls_build_h():
         mp.undo()
     assert called.get("curvature_scale") == 20.0
     assert called.get("medial_scale") == 0.1
+
+
+@pytest.mark.parametrize("boundary", ["fixed", "free"])
+def test_default_triangulate_uses_neither_build_h_nor_the_grid_medial_axis(
+    monkeypatch, boundary
+):
+    """Changes to those two parts cannot change a mesh made with defaults."""
+    from admesh._stages import medial_axis, mesh_size
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("must not run by default")
+
+    monkeypatch.setattr(mesh_size, "build_h", forbidden)
+    monkeypatch.setattr(medial_axis, "apply_medial_axis", forbidden)
+    ring = np.array([[0, 0], [2, 0], [2, 1], [1, 1], [1, 2], [0, 2]], dtype=float)
+    mesh = admesh.triangulate(
+        _domain_from_polygon([ring]),
+        h_max=0.25, seed=0, boundary=boundary, quality_gate=(0.0, 0.0),
+    )
+    assert len(mesh.elements) > 0

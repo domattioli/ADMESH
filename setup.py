@@ -5,7 +5,9 @@ Build:
     pip install -e . --no-build-isolation
 
 If pybind11 or Eigen unavailable, the build skips the C++ extension and
-falls back to pure-Python Numba distmesh. The admesh API is unchanged.
+distmesh uses its NumPy force step. The mesh is the same bit for bit; only the
+speed differs. (The force step itself does not use Eigen. Only the unused
+distmesh_cpp.cpp needs its headers.)
 """
 
 from setuptools import setup, find_packages, Extension
@@ -68,6 +70,12 @@ if HAS_PYBIND11 and eigen_path is None:
         )
     print("[setup.py] Eigen3 not found; C++ distmesh extension will be skipped")
 
+# -ffp-contract=off: without it GCC and Clang fuse a*b + c into one rounding on
+# targets with FMA in the baseline (arm64), and the force step stops being
+# bit-identical to NumPy. distmesh_module.cpp does the same for MSVC.
+# benchmarks/bench_speed.py reads this list to report the build flags.
+UNIX_COMPILE_ARGS = ['-O3', '-ffp-contract=off']
+
 ext_modules = []
 
 if HAS_PYBIND11 and eigen_path is not None:
@@ -88,7 +96,7 @@ if HAS_PYBIND11 and eigen_path is not None:
             # outright when cross-compiling (cibuildwheel's macOS x86_64
             # leg on an Apple Silicon arm64 runner resolves "native" to
             # the host's arm64 CPU while targeting -arch x86_64).
-            extra_compile_args=['-O3'] if sys.platform != 'win32' else ['/O2'],
+            extra_compile_args=UNIX_COMPILE_ARGS if sys.platform != 'win32' else ['/O2'],
         ),
     ]
 

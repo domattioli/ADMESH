@@ -57,3 +57,14 @@ def test_record_has_data_model_fields(tmp_path):
     assert abs(rec["spread_s"] - (rec["max_s"] - rec["min_s"])) < 1e-12
     assert rec["parity_max_abs"] == 0.0
     assert rec["n_nodes"] > 0 and rec["n_elements"] > 0
+
+
+def test_shares_time_the_solver_substeps(tmp_path):
+    """``--shares`` times the port's loop, which ``triangulate`` no longer runs by default."""
+    out = tmp_path / "s.json"
+    p = _run("--runs", "3", "--domains", "TINY", "--paths", "numpy", "--shares",
+             "--out", str(out))
+    assert p.returncode == 0, p.stderr
+    (rec,) = json.loads(out.read_text())
+    assert set(rec["substeps_s"]) == {"delaunay", "fd", "fh", "force", "other"}
+    assert all(v > 0 for v in rec["substeps_s"].values()), rec["substeps_s"]

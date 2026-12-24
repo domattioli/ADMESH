@@ -7,10 +7,12 @@ The C routine solves (to steady state) the upwind iteration
 
     h_{t+1}(i,j) = h_t(i,j) + (delta/2) * (min(|grad h|, g) - |grad h|)
 
-over cells where ``D[i,j] <= 4 * hmin`` (boundary-ish region), with
-``|grad h|`` computed from one-sided upwind differences of the current
-``h_t``. The iteration terminates when the L1 residual falls below
-``tol = 1e-5`` (MATLAB ``10e-6`` == 1e-5).
+over cells where ``D[i,j] <= 4 * hmin``, with ``|grad h|`` computed from
+one-sided upwind differences of the current ``h_t``. ``D`` is the signed
+distance, negative inside, so this covers the whole domain and a band
+around it, except the outermost cells of the grid. The iteration
+terminates when the L1 residual falls below ``tol = 1e-5`` (MATLAB
+``10e-6`` == 1e-5).
 
 Parameter mapping (mex signature vs. Python):
 
@@ -202,7 +204,9 @@ def build_h(
     grid_delta : float or None
         Sampling resolution for the intermediate grid. Defaults to
         ``base / 4`` — fine enough that the interpolant is smooth at
-        target mesh scale.
+        target mesh scale. The grid covers ``domain.bbox`` plus
+        ``hmax`` on every side, so a ``grid_delta`` far below ``hmax``
+        costs memory outside the domain too.
     curvature_scale : float or None
         If set, reduces ``h`` near boundaries of high curvature:
         ``h_curv = 1 / (|κ| + 1/hmax)``, scaled so the max reduction
@@ -272,7 +276,12 @@ def build_h(
     hmin = float(hmin) if hmin is not None else base / 8.0
     hmax = float(hmax) if hmax is not None else base
 
-    X, Y, D = eval_sdf_grid(domain.fd, domain.bbox, delta)
+    # MATLAB: CreateBackgroundGrid.m lines 42-45 pad every side by ``hmax``.
+    # The solver never updates the outermost cells, so without the padding the
+    # cells on the domain boundary would keep their unlimited size.
+    xmin, ymin, xmax, ymax = domain.bbox
+    padded = (xmin - hmax, ymin - hmax, xmax + hmax, ymax + hmax)
+    X, Y, D = eval_sdf_grid(domain.fd, padded, delta)
     h = np.full_like(D, base)
 
     if curvature_scale is not None:
@@ -327,9 +336,10 @@ def build_h(
     h = np.clip(h, hmin, hmax)
 
     # Gradient-limit: solves the Eikonal smoother so the size field's
-    # spatial rate-of-change is bounded by g.
-    D_abs = np.abs(D)
-    h_smooth = solve_iter(h, D_abs, hmax, hmin, g, delta)
+    # spatial rate-of-change is bounded by g. MATLAB passes the signed
+    # distance (MeshSizeFunction.m line 54), so the whole interior is limited
+    # and only cells farther than ``4*hmin`` outside the domain are skipped.
+    h_smooth = solve_iter(h, D, hmax, hmin, g, delta)
 
     # Build an interpolant. Use scipy's RegularGridInterpolator for
     # bilinear lookup on the generated grid.
@@ -361,10 +371,7 @@ def _pts_boundary_field(pts, X, Y, boundary_scale, hmax, g):
     This matches the MATLAB convention — see ``CurvatureFunction.m``
     line 64, ``h_curve(I) = ... - g*D(I)`` — where the grading slope
     is embedded in the h-field initial condition rather than relying
-    entirely on the post-hoc Eikonal solver. The solver
-    (``MeshSizeIterativeSolver.c``) only touches cells with
-    ``D <= 4*hmin``, so composition terms extending beyond that band
-    must already satisfy ``|grad h| <= g`` on their own.
+    entirely on the post-hoc Eikonal solver.
 
     The returned grid takes the elementwise minimum across BC types.
     ``boundary_scale`` is either a float (applied to every BC type

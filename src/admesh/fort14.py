@@ -17,19 +17,26 @@ deterministic — given the same ``Mesh``, emits byte-identical output.
 
 from __future__ import annotations
 
+import io
+import math
 import os
+import warnings
 from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import BoundarySegment, Mesh
+from admesh.api import _LAND_COLUMNS, BoundarySegment, Mesh, _check_node_ids, _LandColumns, _warn_caller, _warn_missing_depth
 from admesh.boundary_types import BoundaryType
 from admesh.share_hint import maybe_log_share_hint
 
 if TYPE_CHECKING:
-    from typing import TextIO
+    from typing import BinaryIO, TextIO
 
 __all__ = ["Fort14ParseError", "read_fort14", "write_fort14"]
+
+# Land-boundary types whose paired nodes NVEL counts too. It does not count
+# those of a periodic boundary (94).
+_PAIRS_IN_NVEL = frozenset({4, 5, 24, 25, 64})
 
 
 # ---------------------------------------------------------------------------
@@ -76,10 +83,15 @@ class _Cursor:
         self._iter = iter(self._lines)
         self.line_no = 0
 
-    def next_line(self, expected: str) -> str:
+    def next_line(self, expected: str, *, keep_blank: bool = False) -> str:
+        """Next line that is not blank, as Fortran's ``READ(14,*)`` takes it."""
         try:
             self.line_no += 1
-            return next(self._iter)
+            line = next(self._iter)
+            while not (keep_blank or line.strip()):
+                self.line_no += 1
+                line = next(self._iter)
+            return line
         except StopIteration:
             raise Fort14ParseError(self.line_no, expected, "<EOF>") from None
 
@@ -94,32 +106,79 @@ def _parse_int(token: str, cursor: _Cursor, expected: str) -> int:
         raise cursor.fail(expected, token) from None
 
 
+def _parse_count(token: str, cursor: _Cursor, expected: str) -> int:
+    count = _parse_int(token, cursor, expected)
+    if count < 0:
+        raise cursor.fail(f"non-negative {expected}", token)
+    return count
+
+
+def _room(shape: tuple[int, ...], dtype: type, cursor: _Cursor, what: str) -> np.ndarray:
+    """Return an empty array, or fail if a damaged count asks for more than the memory."""
+    try:
+        return np.empty(shape, dtype=dtype)
+    except (MemoryError, OverflowError, ValueError):
+        raise cursor.fail(f"a number of {what} that fits in memory", str(shape[0])) from None
+
+
 def _parse_float(token: str, cursor: _Cursor, expected: str) -> float:
     try:
         return float(token)
     except (TypeError, ValueError):
+        pass
+    try:
+        # Fortran double precision: 1.5D+01.
+        return float(token.upper().replace("D", "E"))
+    except (AttributeError, ValueError):
         raise cursor.fail(expected, token) from None
 
 
 def _open_text(
-    path: "str | os.PathLike[str] | TextIO",
-) -> tuple["Iterator[str]", "object | None"]:
-    """Return a line iterator and a handle to close (or None for buffers)."""
+    path: "str | os.PathLike[str] | TextIO | BinaryIO",
+) -> tuple["Iterator[str]", io.StringIO]:
+    """Return a line iterator and the internal buffer to close.
+
+    Only the numbers in a mesh file are ASCII by definition; titles and
+    comments are free text. Bytes that are not UTF-8 are read as Latin-1,
+    which accepts every byte. Only line ends separate lines, unlike
+    ``str.splitlines``, which also breaks on form feeds and on 0x85.
+    """
+    data: str | bytes
     if hasattr(path, "read"):
-        text = path.read()
-        if isinstance(text, bytes):
-            text = text.decode("utf-8")
-        return iter(text.splitlines()), None
-    fh = open(os.fspath(path), encoding="utf-8")
-    return (line.rstrip("\n") for line in fh), fh
+        data = path.read()
+    else:
+        with open(os.fspath(path), "rb") as fh:
+            data = fh.read()
+    if isinstance(data, bytes):
+        raw = data
+        try:
+            data = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            data = raw.decode("latin-1")
+    buffer = io.StringIO(data, newline=None)
+    return (line.rstrip("\n") for line in buffer), buffer
 
 
-def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
+def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
     """Parse an ADCIRC v55 fort.14 file into a :class:`Mesh`.
 
     Applies 1-based → 0-based index conversion and depth → elevation sign
     flip. Unmapped IBTYPE codes are preserved as plain ``int`` values in
     :attr:`BoundarySegment.bc_type`.
+
+    After the title, blank lines are skipped and ``D`` is accepted as an
+    exponent letter, as in the Fortran list-directed reads of ADCIRC.
+
+    The columns behind the node id of weirs (IBTYPE 3, 13, 23, 4, 24, 64),
+    pipes (5, 25) and periodic boundaries (94) become the ``back_nodes``,
+    ``heights`` and ``coeffs`` of the :class:`BoundarySegment`. Anything
+    behind them is a comment.
+
+    Warns
+    -----
+    UserWarning
+        If a row of such a segment lacks a column or has one that cannot be
+        read. The segment then keeps its node ids only.
 
     Raises
     ------
@@ -130,7 +189,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
     lines, handle = _open_text(path)
     try:
         cursor = _Cursor(lines)
-        title = cursor.next_line("AGRID title line").strip()
+        title = cursor.next_line("AGRID title line", keep_blank=True).strip()
 
         header = cursor.next_line("'NE NN' counts line").split()
         if len(header) < 2:
@@ -143,8 +202,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
             )
 
         # Node block: NN lines of "id x y depth"
-        nodes = np.empty((n_nodes, 2), dtype=np.float64)
-        bathymetry = np.empty(n_nodes, dtype=np.float64)
+        nodes = _room((n_nodes, 2), np.float64, cursor, "nodes")
+        bathymetry = _room((n_nodes,), np.float64, cursor, "nodes")
         for i in range(n_nodes):
             line = cursor.next_line(f"node {i + 1} of {n_nodes}")
             tokens = line.split()
@@ -157,13 +216,15 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                 raise cursor.fail(
                     f"monotonic 1-based node id {i + 1}", tokens[0]
                 )
-            nodes[i, 0] = _parse_float(tokens[1], cursor, "float x")
-            nodes[i, 1] = _parse_float(tokens[2], cursor, "float y")
+            for j, name in enumerate("xy"):
+                nodes[i, j] = _parse_float(tokens[1 + j], cursor, f"float {name}")
+                if not math.isfinite(nodes[i, j]):
+                    raise cursor.fail(f"finite {name}", tokens[1 + j])
             # ADCIRC stores depth (positive-down); convert to elevation.
             bathymetry[i] = -_parse_float(tokens[3], cursor, "float depth")
 
         # Element block: NE lines of "id 3 n1 n2 n3" — 1-based.
-        elements = np.empty((n_elements, 3), dtype=np.int64)
+        elements = _room((n_elements, 3), np.int64, cursor, "elements")
         for i in range(n_elements):
             line = cursor.next_line(f"element {i + 1} of {n_elements}")
             tokens = line.split()
@@ -183,6 +244,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                 raise cursor.fail(
                     "node-count = 3 (triangle)", tokens[1]
                 )
+            corners = [0, 0, 0]
             for j in range(3):
                 one_based = _parse_int(
                     tokens[2 + j], cursor, f"integer vertex {j + 1}"
@@ -191,11 +253,15 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                     raise cursor.fail(
                         f"vertex id in [1, {n_nodes}]", tokens[2 + j]
                     )
-                elements[i, j] = one_based - 1  # → 0-based
+                corners[j] = one_based - 1  # → 0-based
+            n0, n1, n2 = corners
+            if n0 == n1 or n1 == n2 or n2 == n0:
+                raise cursor.fail("three different vertex ids", " ".join(tokens[2:5]))
+            elements[i] = corners
 
         # Open boundary block.
         n_open_segs_line = cursor.next_line("'NOPE' open-segment count")
-        n_open_segs = _parse_int(
+        n_open_segs = _parse_count(
             n_open_segs_line.split()[0] if n_open_segs_line.strip() else "",
             cursor,
             "integer NOPE",
@@ -211,7 +277,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                 raise cursor.fail(
                     "open-segment node-count line", seg_line
                 )
-            n_seg_nodes = _parse_int(
+            n_seg_nodes = _parse_count(
                 seg_tokens[0], cursor, "integer open-segment node count"
             )
             # IBTYPE optional in open-segment header — defaults to 0 (OPEN).
@@ -223,7 +289,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                     bc_code = int(seg_tokens[1])
                 except (TypeError, ValueError):
                     bc_code = 0
-            ids = np.empty(n_seg_nodes, dtype=np.int64)
+            ids = _room((n_seg_nodes,), np.int64, cursor, "boundary nodes")
             for j in range(n_seg_nodes):
                 tok = cursor.next_line(
                     f"open-segment node {j + 1} of {n_seg_nodes}"
@@ -248,12 +314,14 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
 
         # Land boundary block.
         n_land_segs_line = cursor.next_line("'NBOU' land-segment count")
-        n_land_segs = _parse_int(
+        n_land_segs = _parse_count(
             n_land_segs_line.split()[0] if n_land_segs_line.strip() else "",
             cursor,
             "integer NBOU",
         )
         cursor.next_line("'NVEL' total land-boundary node count")
+        # (IBTYPE, line number) of rows whose extra columns cannot be read.
+        unreadable: list[tuple[int, int]] = []
 
         for _ in range(n_land_segs):
             seg_line = cursor.next_line("land-segment 'NVELL IBTYPE' line")
@@ -262,11 +330,13 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                 raise cursor.fail(
                     "land-segment 'NVELL IBTYPE' (2 ints)", seg_line
                 )
-            n_seg_nodes = _parse_int(
+            n_seg_nodes = _parse_count(
                 seg_tokens[0], cursor, "integer land-segment node count"
             )
             bc_code = _parse_int(seg_tokens[1], cursor, "integer IBTYPE")
-            ids = np.empty(n_seg_nodes, dtype=np.int64)
+            ids = _room((n_seg_nodes,), np.int64, cursor, "boundary nodes")
+            columns = _LAND_COLUMNS.get(bc_code)
+            extra: list[list[float]] = []
             for j in range(n_seg_nodes):
                 tok = cursor.next_line(
                     f"land-segment node {j + 1} of {n_seg_nodes}"
@@ -281,12 +351,34 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                         f"node id in [1, {n_nodes}]", tok[0]
                     )
                 ids[j] = one_based - 1
+                if columns is not None:
+                    values = _parse_land_columns(tok[1:], columns, n_nodes, cursor)
+                    if values is None:
+                        unreadable.append((bc_code, cursor.line_no))
+                    else:
+                        extra.append(values)
+            fields: dict[str, np.ndarray] = {}
+            if columns is not None and 0 < n_seg_nodes == len(extra):
+                fields = _land_fields(extra, columns)
             boundaries.append(
                 BoundarySegment(
                     node_ids=ids,
                     bc_type=_coerce_bc(bc_code),
                     is_open=False,
+                    **fields,
                 )
+            )
+
+        if unreadable:
+            codes = ", ".join(str(code) for code in sorted({code for code, _ in unreadable}))
+            rows = "1 row" if len(unreadable) == 1 else f"{len(unreadable)} rows"
+            warnings.warn(
+                f"read_fort14 found {rows} of weir, pipe or periodic boundaries (IBTYPE {codes}) "
+                f"with missing or unreadable columns, the first at line {unreadable[0][1]}. The "
+                "segments concerned keep their node ids only, without paired nodes, heights and "
+                "coefficients, and a file written from this mesh does not contain them.",
+                UserWarning,
+                stacklevel=2,
             )
 
         # Bathymetry: only return when at least one node carries non-zero
@@ -303,8 +395,56 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
             title=title,
         )
     finally:
-        if handle is not None:
-            handle.close()
+        handle.close()
+
+
+def _parse_land_columns(
+    tokens: list[str], columns: _LandColumns, n_nodes: int, cursor: _Cursor
+) -> list[float] | None:
+    """The numbers behind the node id of a land row, ``None`` if one is missing or unreadable.
+
+    A paired node comes first and is returned 0-based.
+    """
+    n_values = 0 if columns.n_coeffs is None else 1 + columns.n_coeffs
+    if len(tokens) < columns.paired + n_values:
+        return None
+    values: list[float] = []
+    try:
+        if columns.paired:
+            back_node = _parse_int(tokens[0], cursor, "paired node id")
+            if not 1 <= back_node <= n_nodes:
+                return None
+            values.append(back_node - 1)
+        for token in tokens[columns.paired : columns.paired + n_values]:
+            values.append(_parse_float(token, cursor, "height or coefficient"))
+    except Fort14ParseError:
+        return None
+    return values if np.isfinite(values).all() else None
+
+
+def _land_fields(rows: list[list[float]], columns: _LandColumns) -> dict[str, np.ndarray]:
+    """The :class:`BoundarySegment` fields for the rows of one segment."""
+    table = np.array(rows, dtype=np.float64)
+    fields: dict[str, np.ndarray] = {}
+    if columns.paired:
+        fields["back_nodes"] = table[:, 0].astype(np.int64)
+        table = table[:, 1:]
+    if columns.n_coeffs is not None:
+        fields["heights"] = table[:, 0].copy()
+        fields["coeffs"] = table[:, 1:].copy()
+    return fields
+
+
+def _land_rows(seg: BoundarySegment) -> Iterator[str]:
+    """The fort.14 rows of a land segment, one per node."""
+    for j, nid in enumerate(seg.node_ids):
+        row = [str(int(nid) + 1)]
+        if seg.back_nodes is not None:
+            row.append(str(int(seg.back_nodes[j]) + 1))
+        if seg.heights is not None and seg.coeffs is not None:
+            # repr gives the shortest text that reads back as the same number.
+            row += [repr(float(v)) for v in (seg.heights[j], *seg.coeffs[j])]
+        yield " ".join(row)
 
 
 def _coerce_bc(code: int) -> "BoundaryType | int":
@@ -324,12 +464,18 @@ def write_fort14(
     mesh: Mesh,
     path: "str | os.PathLike[str] | TextIO",
     *,
-    precision: int = 6,
+    precision: int = 10,
 ) -> None:
     """Serialize ``mesh`` to ADCIRC v55 fort.14 format.
 
     Applies 0-based → 1-based index conversion and elevation → depth sign
     flip. Coordinates are emitted with ``precision`` decimal places.
+
+    Weirs, pipes and periodic boundaries are written with their paired nodes,
+    heights and coefficients, at full precision. NVEL counts the paired nodes
+    of weirs and pipes as well, but not those of periodic boundaries (IBTYPE
+    94). A segment that has such a code but no such data is written with its
+    node ids only, and NVEL counts those; ADCIRC expects the missing columns.
 
     Parameters
     ----------
@@ -340,7 +486,8 @@ def write_fort14(
         Destination file path, or an already-open text stream (written to in
         place and left open by the caller).
     precision : int, optional
-        Number of decimal places for emitted coordinates (default ``6``).
+        Number of decimal places for emitted coordinates (default ``10``, which is
+        about 0.01 mm in degrees).
         Must be ``>= 1``.
 
     Returns
@@ -351,11 +498,25 @@ def write_fort14(
     Raises
     ------
     ValueError
-        If ``precision < 1``.
+        If ``precision < 1``, or if the mesh names a node it does not have.
+
+    Warns
+    -----
+    UserWarning
+        If ``mesh.bathymetry`` is not set. The file then has depth 0 at every
+        node, which a tide model accepts as it is. Also if a depth is NaN or
+        infinite; it is written as it is.
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")
 
+    _check_node_ids(mesh, "write_fort14")
+    if mesh.bathymetry is None:
+        _warn_caller(
+            "write_fort14: Mesh.bathymetry is not set, so the file has depth 0 at every node. "
+            "Set it (elevation, positive up) before a model run."
+        )
+    _warn_missing_depth(mesh.bathymetry, "write_fort14")
     open_segs = [s for s in mesh.boundaries if s.is_open]
     land_segs = [s for s in mesh.boundaries if not s.is_open]
     bathy = (
@@ -374,7 +535,8 @@ def write_fort14(
         close = True
 
     try:
-        out.write(f"{mesh.title}\n")
+        # The title is one record; a line break in it would shift every line.
+        out.write(" ".join(mesh.title.splitlines()) + "\n")
         out.write(f"{mesh.n_elements} {mesh.n_nodes}\n")
         for i in range(mesh.n_nodes):
             out.write(
@@ -402,13 +564,17 @@ def write_fort14(
                 out.write(f"{int(nid) + 1}\n")
 
         n_land_nodes = sum(int(s.node_ids.size) for s in land_segs)
+        n_land_nodes += sum(
+            int(s.back_nodes.size)
+            for s in land_segs
+            if s.back_nodes is not None and int(s.bc_type) in _PAIRS_IN_NVEL
+        )
         out.write(f"{len(land_segs)}\n")
         out.write(f"{n_land_nodes}\n")
         for seg in land_segs:
             bc_code = int(seg.bc_type)
             out.write(f"{seg.node_ids.size} {bc_code}\n")
-            for nid in seg.node_ids:
-                out.write(f"{int(nid) + 1}\n")
+            out.write("".join(f"{row}\n" for row in _land_rows(seg)))
     finally:
         if close:
             out.close()

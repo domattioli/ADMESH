@@ -204,7 +204,7 @@ def test_str_lists_per_segment_breakdown():
     mesh = _toy_mesh_with_quality()
     text = str(mesh)
     assert "OPEN" in text
-    assert "MAINLAND" in text
+    assert "ISLAND code=1" in text  # ADCIRC reads 1 as an island
     # Per-segment node counts shown.
     assert "(2 nodes)" in text
     assert "(4 nodes)" in text
@@ -288,8 +288,7 @@ def test_equals_node_id_difference_trips():
     assert not a.equals(b)
 
 
-def test_equals_returns_notimplemented_for_non_mesh():
-    a = _two_triangle_mesh()
-    # `==` against an unrelated object should return False (Python falls
-    # back to identity when NotImplemented bubbles).
-    assert (a.equals("not a mesh") in (False, NotImplemented))
+@pytest.mark.parametrize("other", ["not a mesh", None, 3])
+def test_equals_is_false_for_something_that_is_not_a_mesh(other):
+    # NotImplemented would count as true in an ``if``.
+    assert _two_triangle_mesh().equals(other) is False

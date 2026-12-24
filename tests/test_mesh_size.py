@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from admesh import domains
+from admesh._stages.background_grid import create_background_grid
 from admesh.mesh_size import _HAVE_NUMBA, build_h, solve_iter
 from admesh.quality import mesh_quality
 from admesh.routine import triangulate
@@ -62,6 +63,24 @@ def test_solve_iter_numba_matches_python() -> None:
     h_py = solve_iter(h0, D, hmax=0.3, hmin=0.02, g=0.1, delta=0.05, use_numba=False)
     h_nb = solve_iter(h0, D, hmax=0.3, hmin=0.02, g=0.1, delta=0.05, use_numba=True)
     np.testing.assert_allclose(h_py, h_nb, atol=1e-10)
+
+
+@pytest.mark.skipif(not _HAVE_NUMBA, reason="numba not available")
+@pytest.mark.parametrize(
+    "shape", [(1, 1), (1, 7), (7, 1), (2, 9), (3, 12), (12, 3), (9, 16)], ids=str
+)
+def test_solve_iter_numba_matches_python_on_rough_fields(shape: tuple[int, int]) -> None:
+    """Jumps in both directions, cells switched off by ``D``, grids that are not square."""
+    rng = np.random.default_rng(0)
+    for g in (0.05, 0.2, 0.5):
+        h0 = rng.uniform(0.02, 0.4, shape)
+        D = rng.uniform(-0.3, 0.3, shape)  # cells with D > 4 * hmin keep their size
+        kw = {"hmax": 0.4, "hmin": 0.02, "g": g, "delta": 0.05}
+        h_py = solve_iter(h0, D, use_numba=False, **kw)
+        for order in "CF":
+            h_nb = solve_iter(h0.copy(order), D.copy(order), use_numba=True, **kw)
+            np.testing.assert_allclose(h_nb, h_py, atol=1e-10, rtol=0)
+        assert min(shape) < 3 or not np.array_equal(h_py, h0)
 
 
 def test_solve_iter_gated_by_hmin() -> None:
@@ -243,3 +262,102 @@ def test_build_h_bathymetry_disabled_without_scale() -> None:
     fh = build_h(dom, base=0.1, bathymetry=xyz)
     p = np.array([[0.0, 0.0], [0.4, 0.3]])
     np.testing.assert_allclose(fh(p), 0.1)
+
+
+# ---------------------- build_h parity with the MATLAB driver ----------------
+
+
+def _rect_domain(width: float, height: float) -> domains.Domain:
+    """Rectangle ``[0, width] x [0, height]``."""
+
+    def fd(p: np.ndarray) -> np.ndarray:
+        return np.maximum(
+            np.maximum(-p[:, 0], p[:, 0] - width),
+            np.maximum(-p[:, 1], p[:, 1] - height),
+        )
+
+    return domains.Domain(
+        name="rect", fd=fd, bbox=(0.0, 0.0, width, height),
+        fixed_points=np.empty((0, 2)),
+    )
+
+
+def _upwind_gradient(h: np.ndarray, delta: float) -> np.ndarray:
+    """``Delta`` of ``MeshSizeIterativeSolver.c``, on the inner grid cells."""
+    c = h[1:-1, 1:-1]
+    x_for = np.minimum((h[1:-1, 2:] - c) / delta, 0.0)
+    x_back = np.maximum((c - h[1:-1, :-2]) / delta, 0.0)
+    y_for = np.minimum((h[2:, 1:-1] - c) / delta, 0.0)
+    y_back = np.maximum((c - h[:-2, 1:-1]) / delta, 0.0)
+    return np.sqrt(x_for**2 + x_back**2 + y_for**2 + y_back**2)
+
+
+def test_build_h_limits_gradient_far_from_the_boundary() -> None:
+    """A depth step in open water must not make a jump in element size.
+
+    ``MeshSizeFunction.m`` line 54 passes the signed distance to the solver, so
+    every interior cell is limited, not only a band along the boundary.
+    """
+    width, height, base, g = 3.0, 2.0, 0.2, 0.2
+    dom = _rect_domain(width, height)
+
+    def depth(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return 50.0 + 45.0 * np.tanh((x - 1.5) / 0.05)
+
+    fh = build_h(dom, base=base, g=g, bathymetry=depth, bathy_scale=0.5)
+
+    delta = base / 4.0  # default spacing; hmax = base is a multiple of it
+    xs = np.arange(0.0, width + 0.5 * delta, delta)
+    ys = np.arange(0.0, height + 0.5 * delta, delta)
+    X, Y = np.meshgrid(xs, ys)
+    pts = np.column_stack([X.ravel(), Y.ravel()])
+    h = fh(pts).reshape(X.shape)
+    inside = dom.fd(pts).reshape(X.shape)[1:-1, 1:-1] < 0.0
+    assert h.min() < 0.5 * base, "the depth step must refine something"
+
+    # The solver stops when one sweep changes the grid by at most 1e-5 in
+    # total. A cell that exceeds g by e moves by delta * e / 2, so e can be at
+    # most 2e-5 / delta when the solver stops.
+    residual = 2e-5 / delta
+    assert _upwind_gradient(h, delta)[inside].max() <= g + residual
+
+
+def test_build_h_gives_the_fine_size_at_the_edge_of_the_box() -> None:
+    """The end of a narrow channel is as fine as its middle.
+
+    ``CreateBackgroundGrid.m`` lines 42-45 pad the box by ``hmax``. Without
+    the padding the last grid line sits at x = 1.05, and every point beyond it
+    gets ``hmax``. The mesh solver asks for points just outside the domain too.
+    """
+    base = 0.2
+    fh = build_h(_rect_domain(1.06, 0.1), base=base, medial_scale=0.1)
+    middle = fh(np.array([[0.5, 0.05]]))[0]
+    assert middle == pytest.approx(base / 8.0)
+    at_the_end = np.array([
+        [1.056, 0.05],  # inside, past the last unpadded grid line
+        [1.07, 0.05],  # just outside the end
+        [0.5, -0.01], [0.5, 0.11], [-0.01, 0.05],  # outside the other sides
+    ])
+    assert fh(at_the_end).max() < 2.0 * middle
+
+
+def test_build_h_samples_the_grid_of_the_matlab_driver() -> None:
+    """``build_h`` uses the grid of ``CreateBackgroundGrid.m``.
+
+    ``tests/test_background_grid.py`` checks that grid against a MATLAB file.
+    """
+    dom = _rect_domain(1.0, 0.7)
+    sampled = []
+
+    def fd(p: np.ndarray) -> np.ndarray:
+        sampled.append(np.array(p))
+        return dom.fd(p)
+
+    spy = domains.Domain(
+        name="spy", fd=fd, bbox=dom.bbox, fixed_points=dom.fixed_points
+    )
+    build_h(spy, base=0.2, hmax=0.3, grid_delta=0.05, medial_scale=0.1)
+    grid = create_background_grid(dom, h0=0.05, padding=0.3)
+    np.testing.assert_array_equal(
+        sampled[0], np.column_stack([grid.X.ravel(), grid.Y.ravel()])
+    )

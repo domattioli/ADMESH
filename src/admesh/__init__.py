@@ -3,11 +3,16 @@
 Source commit pin: 19b2eb9f078a648daec3fd40d5d4c6e072f467ac
 """
 
+from admesh._numba_cache import ensure_numba_cache as _ensure_numba_cache
+
+_ensure_numba_cache()  # before any module that compiles with Numba
+
 from admesh import domains as domains  # noqa: F401  (registers admesh.domains)
 from admesh.api import (
     BoundarySegment,
     Domain,
     Mesh,
+    mesh_boundaries,
     triangulate,
 )
 from admesh.batch import triangulate_batch
@@ -35,7 +40,7 @@ from admesh.valence import (
     get_valence_report,
 )
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 # Public, semver-guarded API surface for ADMESH 1.x.
 #
@@ -49,6 +54,7 @@ __all__ = [
     "BoundaryType",
     "Domain",
     "Mesh",
+    "mesh_boundaries",
     # --- Top-level triangulation entry point ---
     "triangulate",
     "triangulate_batch",

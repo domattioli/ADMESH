@@ -14,6 +14,10 @@ The dataclasses ADMESH uses to model meshes, domains, and boundaries.
 
 ::: admesh.BoundarySegment
 
+## mesh_boundaries
+
+::: admesh.mesh_boundaries
+
 ## BoundaryType
 
 ::: admesh.BoundaryType

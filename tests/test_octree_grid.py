@@ -271,6 +271,86 @@ class TestBalance2to1Queue:
         assert count_after_1 == count_after_2
 
 
+def _disk_sdf(p):
+    return np.hypot(p[:, 0], p[:, 1]) - 1.0
+
+
+def _annulus_sdf(p):
+    r = np.hypot(p[:, 0], p[:, 1])
+    return np.maximum(r - 1.0, 0.4 - r)
+
+
+def _channel_sdf(p):
+    """Channel [0, 8] x [0, 1]: the box is not square."""
+    return np.maximum(np.abs(p[:, 0] - 4.0) - 4.0, np.abs(p[:, 1] - 0.5) - 0.5)
+
+
+_ADAPTIVE_CASES = {
+    "disk": (_disk_sdf, (-1.0, -1.0, 1.0, 1.0)),
+    "annulus": (_annulus_sdf, (-1.0, -1.0, 1.0, 1.0)),
+    "channel": (_channel_sdf, (0.0, 0.0, 8.0, 1.0)),
+}
+
+
+def _face_pairs_brute_force(tree: OctreeTree) -> set[tuple[int, int]]:
+    """All leaf pairs whose boxes share part of a face, from the boxes alone."""
+    lo = np.array([leaf.min_corner for leaf in tree.leaves])
+    hi = np.array([leaf.max_corner for leaf in tree.leaves])
+    tol = 1e-9 * float(np.max(hi - lo))
+    pairs = set()
+    for i in range(len(lo)):
+        overlap = np.minimum(hi[i], hi) - np.maximum(lo[i], lo)
+        touch = np.abs(overlap) <= tol
+        shares_face = (touch[:, 0] & (overlap[:, 1] > tol)) | (
+            touch[:, 1] & (overlap[:, 0] > tol)
+        )
+        pairs.update((i, int(j)) for j in np.flatnonzero(shares_face) if j > i)
+    return pairs
+
+
+@pytest.mark.parametrize("name", sorted(_ADAPTIVE_CASES))
+class TestAdaptiveTreeAgainstBoxes:
+    """Links, balance and cell size checked against the leaf boxes themselves."""
+
+    @staticmethod
+    def _tree(name: str) -> OctreeTree:
+        sdf, bbox = _ADAPTIVE_CASES[name]
+        return build_octree(Domain(sdf=sdf, bbox=bbox), h_min=0.1, h_max=0.5)
+
+    def test_adjacency_matches_boxes(self, name):
+        tree = self._tree(name)
+        expected = _face_pairs_brute_force(tree)
+        edges, spacing = leaf_graph(tree)
+        assert len(edges) == len(expected), "an edge is missing or listed twice"
+        assert set(map(tuple, edges.tolist())) == expected
+        centers = np.array([leaf.center for leaf in tree.leaves])
+        np.testing.assert_allclose(
+            spacing, np.linalg.norm(centers[edges[:, 0]] - centers[edges[:, 1]], axis=1)
+        )
+        from_lists = {
+            (min(i, j), max(i, j))
+            for i, leaf in enumerate(tree.leaves)
+            for j in leaf.neighbors
+        }
+        assert from_lists == expected
+        assert sum(len(leaf.neighbors) for leaf in tree.leaves) == 2 * len(expected)
+
+    def test_face_neighbours_differ_by_one_level(self, name):
+        tree = self._tree(name)
+        depth = [leaf.depth for leaf in tree.leaves]
+        jumps = [abs(depth[i] - depth[j]) for i, j in _face_pairs_brute_force(tree)]
+        assert max(jumps) == 1
+
+    def test_repr_does_not_follow_links(self, name):
+        """A failing assertion prints a leaf; its links reach the whole tree."""
+        assert len(repr(self._tree(name).leaves[0])) < 1000
+
+    def test_balancing_never_goes_below_h_min(self, name):
+        """A cell stops splitting once it is at most h_min, so none is under h_min / 2."""
+        tree = self._tree(name)
+        assert min(leaf.size for leaf in tree.leaves) > 0.1 / 2
+
+
 class TestSizeFieldOctree:
     """Test the public size_field_octree callable."""
 

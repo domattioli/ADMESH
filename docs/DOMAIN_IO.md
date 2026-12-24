@@ -19,6 +19,36 @@ mesh = admesh.triangulate("my_domain.json", h_max=0.1)
 mesh = admesh.triangulate("existing_mesh.14", h_max=0.05)
 ```
 
+### Use coordinates in memory
+
+```python
+outline = [(0, 0), (4, 0), (4, 2), (0, 2)]
+island = [(1.0, 0.8), (1.5, 0.8), (1.5, 1.2), (1.0, 1.2)]
+domain = admesh.Domain.from_polygon([outline, island])
+mesh = admesh.triangulate(domain, h_max=0.25)
+```
+
+### Draw a domain in the browser
+
+[admesh.domattioli.com](https://admesh.domattioli.com/) lets you draw a domain, mesh it and download the fort.14 file without installing Python.
+
+1. Press **Draw a domain**.
+2. Set **Units per grid square**, so that the drawing area has the size you need. `h_min` and `h_max` use the same unit.
+3. Click to place the points of the outer boundary. Click the first point to close it.
+4. Optional: draw islands inside the boundary in the same way. An island stays empty in the mesh.
+5. Press **Mesh**, then **Download fort.14**.
+
+You can drag a point, select and delete it, or undo a change. **Type or edit coordinates** does the same work from the keyboard. The page checks the drawing first and says in words what to fix, for example a boundary that crosses itself or an island that touches another one.
+
+The lower left corner of the drawing area is (0, 0). The fort.14 file has zero depth. The outer coast has ADCIRC code 0 and every island has code 1 ([boundary codes](api/io.md#boundary-codes-of-generated-meshes)). Set the depths and any open boundary before you run a model.
+
+**Download domain (.json)** saves the drawing in the [JSON format](#json-format) below, so Python can mesh the same domain:
+
+```python
+mesh = admesh.triangulate("drawn-domain.json", h_max=60)
+mesh.to_fort14("drawn-domain.14")
+```
+
 ### Load from the registry
 
 See [Registry Integration](#registry-integration) for setup.
@@ -71,7 +101,7 @@ coords = [
     [-75.0, 30.0],
 ]
 
-# Fixed mesh vertices (optional; useful for re-entrant corners)
+# Fixed mesh vertices (optional, may be repeated; useful for re-entrant corners)
 [[domain.fixed_points]]
 coords = [[-85.0, 20.0], [-60.0, 40.0]]
 
@@ -138,6 +168,8 @@ The loader extracts:
 - Interior islands (holes), from additional segments.
 - The bounding box, computed from node coordinates.
 - Corner vertices, marked as fixed points.
+
+A domain cannot hold weirs, pipes and periodic boundaries. The loader warns when the file has their data (paired nodes, heights, coefficients), because a mesh generated from the domain lacks it. `read_fort14` and `write_fort14` keep it.
 
 ## Registry Integration
 
@@ -272,8 +304,7 @@ import admesh.domains
 # Legacy access
 domain_obj = admesh.domains.UNIT_SQUARE
 # Convert to new format
-from admesh.api import domain_from_sdf
-domain = domain_from_sdf(domain_obj.fd, bbox=domain_obj.bbox)
+domain = admesh.Domain(sdf=domain_obj.fd, bbox=domain_obj.bbox)
 ```
 
 New code should use the file-based or registry-based loaders.
