@@ -210,3 +210,12 @@ Lint cleanup in three locked stages. Each edit removes a dead Python local or im
 **Behavior diff**: with `np.abs(D)` the solver skipped every interior cell farther than `4*hmin` from the boundary, so a size jump in open water stayed. A depth step in a 3 by 2 basin (`base=0.2`, `g=0.2`) gave a size gradient of 4.3 on the solver grid. It is now 0.200003, and the stopping rule of the solver allows 0.2004. Both numbers are the upwind gradient of the C code at the grid nodes inside the domain.
 **Impact**: every size field made by `build_h` with an active term can change in the interior. Sizes never increase, so meshes get the same number of nodes or more.
 **Tests**: `tests/test_mesh_size.py::test_build_h_limits_gradient_far_from_the_boundary`.
+
+## 2026-12-24 - medial_axis - an empty medial axis means infinite distance
+
+**MATLAB**: `05_Medial_Axis/MedialAxisFunction.m` line 85, `MAD = double(bwdist(MA))*abs(Y(1)-Y(2))`. `bwdist` of a mask without any true pixel is `Inf`, so `LFS/R` is limited to `hmax` and the medial term changes nothing.
+**Python**: `admesh._stages.medial_axis.apply_medial_axis`.
+**Substitution**: SciPy `distance_transform_edt` returns finite distances for such a mask, so Python needs its own branch. That branch used `hmax` as the distance, which was a port defect. It now uses `np.inf`.
+**Behavior diff**: with `hmax` as the distance, the size near the boundary became `hmax/R`, or `hmin` if that is larger, on every shape without a medial axis. A disk is one: thinning and the removal of isolated pixels leave nothing of its centre. The unit disk with `h_max=0.25`, `h_min=0.05` and `medial_method="grid"` had 74 nodes. It now has 55, the same mesh as without the medial term.
+**Impact**: `triangulate(medial_method="grid")` and `build_h(medial_scale=...)` on shapes without a medial axis on the grid. Shapes with an axis do not use this branch: a square and an L shape keep their meshes (112 and 169 nodes).
+**Tests**: `tests/test_medial_axis.py::test_disk_without_a_medial_axis_is_not_refined` and `::test_size_follows_the_matlab_formula_where_an_axis_exists`.

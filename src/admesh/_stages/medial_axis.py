@@ -212,8 +212,10 @@ def apply_medial_axis(
     """
     ma = medial_axis_mask(D, delta)
     if not ma.any():
-        # Fallback to distance-from-boundary only.
-        MAD = np.full_like(D, hmax)
+        # No medial axis: MATLAB ``bwdist`` of an all-false mask is ``Inf``,
+        # so ``h_lfs`` is ``hmax`` everywhere. SciPy returns finite distances
+        # for that mask, so this case needs its own branch.
+        MAD = np.full_like(D, np.inf)
     else:
         # MATLAB: MAD = double(bwdist(MA)) * abs(Y(1) - Y(2))
         MAD = distance_transform_edt(~ma) * delta
