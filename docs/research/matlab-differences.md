@@ -75,3 +75,83 @@ updates only a band around the boundary. That is not how the MATLAB driver uses 
 
 **Recommendation: fix.** Pass `D` instead of `np.abs(D)`, and correct the two docstrings. The change
 alters every mesh built with `build_h`, so it needs a before and after comparison and a porting note.
+
+## 2. Medial axis: empty axis and thinning
+
+### 2a. An empty medial axis
+
+| | Source | Line |
+|---|---|---|
+| MATLAB | `M/05_Medial_Axis/MedialAxisFunction.m:85` | `MAD = double(bwdist(MA))*abs(Y(1)-Y(2));` |
+| Python | `P/medial_axis.py:214-216` | `if not ma.any(): MAD = np.full_like(D, hmax)` |
+
+`bwdist` of an image with no true pixel is `Inf` everywhere, so MATLAB gets `h = hmax`. Python uses
+`MAD = hmax`, so `h = (|D| + hmax) / R`. At the boundary that is `hmax / R`.
+
+**When the axis is empty.** On a round domain the flux test finds a blob at the centre. The Python
+thinning shrinks the blob to one pixel. The next step removes single pixels, so nothing is left. This
+happened on every disk tried: radius 0.3, 0.5, 1.0, 1.03 and 2.0, and a 96-vertex polygon.
+
+**Small example.** Disk of radius 1, `R = 2`, `hmax = 0.2`, spacing 0.05. The feature size is 1
+everywhere, so `1 / R` is above `hmax` and `h` must be 0.2.
+
+```text
+Python  h = 0.100 at the boundary, rising to 0.200 at depth 0.2
+MATLAB  h = 0.200 everywhere, whether its thinning leaves an axis or not
+```
+
+**Size of the effect.** `triangulate(h_max=0.25, h_min=0.05, seed=0)`:
+
+| Domain | No medial term | `"grid"`, Python | `"grid"`, empty axis as `Inf` |
+|---|---|---|---|
+| Disk, radius 1 | 55n, q 0.81/0.951 | 74n, q 0.69/0.928 | 55n, q 0.81/0.951 |
+| Disk, radius 0.4 | 9n, q 0.78/0.907 | 18n, q 0.63/0.863 | 9n, q 0.78/0.907 |
+| Square | 30n | 112n | 112n, same mesh quality |
+| L shape | 45n | 169n | 169n, same mesh quality |
+
+For a disk smaller than `R * hmax` neither rule is right. At radius 0.3 the correct size is 0.15. Python
+gives 0.10 to 0.20, and the `Inf` rule gives 0.20.
+
+**Reach.** Default `triangulate()`: no. `medial_method="grid"`: yes. `build_h(medial_scale=...)`: yes.
+`channel_refine=True`: only with `boundary="free"`, through `build_h`; no round domain was run on that path.
+
+**Recorded?** No.
+
+**Recommendation: fix.** Use `np.inf` in place of `hmax`. Domains with a medial axis do not change.
+
+### 2b. A different thinning algorithm
+
+| | Source | Line |
+|---|---|---|
+| MATLAB | `M/05_Medial_Axis/MedialAxisFunction.m:82-83` | `MA = bwmorph(MA,'skel',inf');` then `MA = bwmorph(MA,'clean',inf');` |
+| Python | `P/medial_axis.py:185-186` | `ma = _skeletonize_zhang_suen(ma)` then `ma = _remove_isolated(ma)` |
+
+The Python docstring says that Zhang-Suen thinning gives "an equivalent 1-pixel skeleton with the same
+preservation semantics". That is not correct. MathWorks documents that `'skel'` preserves the Euler
+number ([bwmorph](https://www.mathworks.com/help/images/ref/bwmorph.html)), so an object cannot
+vanish. The Python version deletes objects:
+
+```text
+2 by 2 block                              0 of 4 pixels left
+diagonal line, 2 pixels wide, 12 long     1 of 23 pixels left
+```
+
+**Size of the effect.** The exact `bwmorph` algorithm cannot be reproduced here. The comparison uses a
+thinning that keeps topology (`_thin` in `src/admesh/medial_vdt.py`), so these numbers show how much the
+result depends on the algorithm. They are not the difference from MATLAB.
+
+- Straight channels of width 0.2, 0.3 and 0.4 at 0, 20, 30 and 45 degrees, spacing 0.05: the mean of `h`
+  divided by the exact value is 0.93 to 1.06 in Python and 0.98 to 1.14 with the topology-keeping version.
+  No axis was lost.
+- Square, L, dumbbell and funnel: the mean ratio between the two is 1.01 to 1.03. Single cells near
+  corners differ by a factor of 0.5 to 2.4.
+- Disks: the axis is lost, which leads to 2a.
+
+This corrects an earlier claim in the audit. The deletion of small blocks is real, but it showed no harm in
+channels. The harm on disks goes away with the fix in 2a.
+
+**Reach.** The same calls as 2a.
+
+**Recorded?** No. The docstring says that `docs/PORTING_NOTES.md` has an entry. It has none.
+
+**Recommendation: document as intended**, and correct the docstring.
