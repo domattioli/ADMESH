@@ -415,21 +415,16 @@ class Domain:
         Parameters
         ----------
         mesh : Mesh
-            Source mesh with nodes and elements.
+            Source mesh with nodes and elements. A domain cannot hold weir,
+            pipe or periodic boundary data; if the mesh has any, a
+            ``UserWarning`` says that it is dropped.
 
         Returns
         -------
         Domain
             Domain with SDF derived from mesh boundary and interior bathymetry
             (if available), and bc_segments recovered from the mesh boundary.
-
-        Warns
-        -----
-        UserWarning
-            If ``mesh`` has weir, pipe or periodic boundary data. A domain
-            cannot hold it, so a mesh generated from the domain lacks it.
         """
-        _warn_land_data_lost(mesh, "Domain.from_mesh", "A mesh generated from this domain")
 
         # Extract boundary segments (rings) from the mesh
         bc_segments = _derive_boundary_segments(mesh.elements, mesh.nodes)
@@ -443,6 +438,7 @@ class Domain:
             float(mesh.nodes[:, 0].max()),
             float(mesh.nodes[:, 1].max()),
         )
+        _warn_land_data_lost(mesh, "Domain.from_mesh", "A mesh generated from this domain")
 
         # Build SDF using:
         #  1. Dense-sampled boundary polyline for accurate distance (fixes #38 gradient spikes)

@@ -128,7 +128,7 @@ A comment in `mesh.F` names the two coefficients of types 4, 24 and 64 in the ot
 
 **Python**: `BoundarySegment.back_nodes` (0-based), `heights` and `coeffs` (one row per node, in file order). Numbers are written with `repr`, so they read back unchanged whatever the `precision=` of the coordinates.
 
-**Behavior diff**: ADCIRC stops at a row with missing columns. `read_fort14` keeps the node ids of such a segment, drops the rest and warns. `write_fort14` writes a segment that has one of these codes but no data with its node ids only.
+**Behavior diff**: ADCIRC expects every column. When a row lacks one, `read_fort14` keeps the node ids of that segment, drops the rest and warns. `write_fort14` writes a segment that has one of these codes but no data with its node ids only.
 
 ### Two-phase size-field composition
 
