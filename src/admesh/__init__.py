@@ -24,6 +24,7 @@ from admesh.loaders import (
     load_domain_from_json,
     load_domain_from_toml,
 )
+from admesh._quality_measures import QualityMeasures, quality_measures
 from admesh._stages.quality import mesh_quality, right_iso_quality
 from admesh.registry import (
     list_available_domains,
@@ -69,7 +70,9 @@ __all__ = [
     "SizeFieldFn",
     "compose_size_field",
     # --- Quality metrics ---
+    "QualityMeasures",
     "mesh_quality",
+    "quality_measures",
     "right_iso_quality",
     # --- Domain loaders (file + registry) ---
     "load_domain_from_fort14",

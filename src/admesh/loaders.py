@@ -311,7 +311,8 @@ def load_domain_from_fort14(path: str | Path) -> Domain:
     -----
     UserWarning
         If the file has weir, pipe or periodic boundary data. A domain cannot
-        hold it, so a mesh generated from the domain lacks it.
+        hold it, so a mesh generated from the domain lacks it. Also in the
+        cases that :func:`admesh.read_fort14` names.
     """
     from admesh._depth import mesh_interpolator
     from admesh.api import _warn_land_data_lost

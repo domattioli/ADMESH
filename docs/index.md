@@ -49,6 +49,7 @@ The [Quickstart](quickstart.md) has more examples.
 | [`compose_size_field`](api/size_field.md) | `SizeFieldFn` | Combine multiple size-field contributions |
 | [`mesh_quality`](api/quality.md) | float, float, array | Lowest, mean and per-element equilateral quality |
 | [`right_iso_quality`](api/quality.md) | float | Right-isosceles score of the mesh |
+| [`quality_measures`](api/quality.md) | `QualityMeasures` | Skew quality and scaled Jacobian, to compare with other tools |
 | [`load_domain_from_fort14`, `..._json`, `..._toml`, `..._registry`](api/loaders.md) | `Domain` | Build a `Domain` from a file or the registry |
 | [`balance_valence_triangles`](api/valence.md) | `BalanceResult` | Edge-flip pass to balance node valence |
 

@@ -131,6 +131,8 @@ fine_mesh = admesh.triangulate(domain, h_max=0.02)
 
 The rings come from the edges of the mesh, not from the boundary lists in the file. A ring inside another one is an island. A mesh in several separate parts keeps all its parts.
 
+The file may end after its elements, or after a count of zero open boundaries. `read_fort14` then takes the boundaries from the edges of the mesh and warns.
+
 A domain cannot hold weirs, pipes and periodic boundaries. The loader warns when the file has their data (paired nodes, heights, coefficients), because a mesh generated from the domain lacks it. `read_fort14` and `write_fort14` keep it.
 
 ## Registry Integration

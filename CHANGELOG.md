@@ -38,6 +38,7 @@ Do these steps with 1.3.0 installed. 1.2.0 does not have the new names in them.
 - Most errors in a domain file raise a `ValueError` that names the ring. If the registry cannot be reached, a `RegistryUnavailableError` is raised. The registry token is no longer sent on to a redirect address.
 
 ### Added
+- `admesh.quality_measures(nodes, elements)` gives the skew quality and the scaled Jacobian of each triangle. `print` shows minimum, median, mean, the share below 0.3 and the number of broken triangles. Other mesh tools report the same two measures. `mesh_quality`, `Mesh.quality` and `quality_gate` do not change; `print(mesh)` now names their measure: 2 x inradius / circumradius.
 - `Domain.from_polygon(rings)` builds a domain from coordinates in memory: the outline first, then one ring per island.
 - `admesh.mesh_boundaries(nodes, elements)` returns the closed boundary rings of a triangle mesh with their ADCIRC codes.
 - `triangulate(gradation=0.1)` lets element sizes change by at most 0.1 over a distance of 1. It acts on `size_field`, `user_contribs` and `medial_method`. `channel_refine` and `background="octree"` always have such a limit, 0.2 by default; `gradation` replaces it.
@@ -66,6 +67,9 @@ The mesh can differ from before for:
 - `limit_gradient`, `channel_refine` and `background="octree"` are much faster when a small size lies in a large box.
 
 ### Fixed
+- `read_fort14` reads files that end after their elements, without a boundary section, and warns. The boundaries come from the edges of the mesh: coast 0, island 1. A file that ends inside its nodes, its elements or a boundary it has announced is still an error.
+- `read_fort14` accepts any integers as element ids, with a warning, and node numbers, counts and boundary codes written as `12.000000`. The code of an open boundary in that form was read as 0. The mesh numbers its elements in the order of the file, as before.
+- When all `initial_points` lie outside the domain, the error of `triangulate` names them.
 - `.msh` files hold the closing edge of each boundary ring, and keep boundary codes, open and land blocks, and node order.
 - `balance_valence_triangles` no longer returns clockwise, overlapping or duplicate triangles. An unused last node no longer raises `IndexError`.
 - Valence functions treat every node on the rim as a boundary node, also when no segment names it.
