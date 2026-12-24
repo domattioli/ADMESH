@@ -277,7 +277,7 @@ def _upwind_gradient(h: np.ndarray, delta: float) -> np.ndarray:
 def test_build_h_limits_gradient_far_from_the_boundary() -> None:
     """A depth step in open water must not make a jump in element size.
 
-    ``ADmeshRoutine.m`` line 228 passes the signed distance to the solver, so
+    ``MeshSizeFunction.m`` line 54 passes the signed distance to the solver, so
     every interior cell is limited, not only a band along the boundary.
     """
     width, height, base, g = 3.0, 2.0, 0.2, 0.2
@@ -298,9 +298,9 @@ def test_build_h_limits_gradient_far_from_the_boundary() -> None:
     assert h.min() < 0.5 * base, "the depth step must refine something"
 
     # The solver stops when one sweep changes the grid by at most 1e-5 in
-    # total. A cell may then exceed g by its own last step, 2e-5 / delta, and
-    # by later steps of its neighbours, at most 1e-5 / delta.
-    residual = 3e-5 / delta
+    # total. A cell that exceeds g by e moves by delta * e / 2, so e can be at
+    # most 2e-5 / delta when the solver stops.
+    residual = 2e-5 / delta
     assert _upwind_gradient(h, delta)[inside].max() <= g + residual
 
 

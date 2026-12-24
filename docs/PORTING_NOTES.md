@@ -201,3 +201,12 @@ Lint cleanup in three locked stages. Each edit removes a dead Python local or im
 **Behavior diff**: before the fix, the outermost grid lines lay on the domain boundary. The solver never updates the outermost cells, the curvature and medial axis terms use one-sided differences there, and a point past the last grid line got `hmax`. In a channel of length 1.06 and width 0.1 (`base=0.2`, `medial_scale=0.1`) the size at the end was 0.2, and 0.025 a little further in. It is now 0.026 at the end. The grid box differs from MATLAB in one respect: MATLAB pads the bounding box of the boundary points, and `build_h` pads `domain.bbox`, which the caller chooses.
 **Impact**: every size field made by `build_h` with at least one active term changes near the edge of the box, and so do its meshes. The grid is larger by `2 * hmax` in each direction. Callers of the medial axis stage outside `build_h` (`triangulate(medial_method="grid")`) keep their own box.
 **Tests**: `tests/test_mesh_size.py::test_build_h_gives_the_fine_size_at_the_edge_of_the_box` and `::test_build_h_samples_the_grid_of_the_matlab_driver`. The second one compares with `create_background_grid`, which `tests/test_background_grid.py` checks against a MATLAB file.
+
+## 2026-12-24 - mesh_size - `build_h` passes the signed distance to the solver
+
+**MATLAB**: `ADmeshRoutine.m` line 228 passes the signed distance `D`, negative inside, to `09_Mesh_Size/MeshSizeFunction.m`, and line 54 there passes it to `MeshSizeIterativeSolver(h0, D, hmax, hmin, g, delta)`. The C code updates a cell when `D <= 4*hmin`, which holds for every interior cell.
+**Python**: `admesh._stages.mesh_size.build_h`.
+**Substitution**: none. `build_h` passed `np.abs(D)`, which was a port defect. `solve_iter` itself is unchanged.
+**Behavior diff**: with `np.abs(D)` the solver skipped every interior cell farther than `4*hmin` from the boundary, so a size jump in open water stayed. A depth step in a 3 by 2 basin (`base=0.2`, `g=0.2`) gave a size gradient of 4.3 on the solver grid. It is now 0.200003, and the stopping rule of the solver allows 0.2004. Both numbers are the upwind gradient of the C code at the grid nodes inside the domain.
+**Impact**: every size field made by `build_h` with an active term can change in the interior. Sizes never increase, so meshes get the same number of nodes or more.
+**Tests**: `tests/test_mesh_size.py::test_build_h_limits_gradient_far_from_the_boundary`.
