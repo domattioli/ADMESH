@@ -573,3 +573,19 @@ def test_lookup_and_blend_follow_their_definitions():
         w = 1.0 / (((p - tree.centers[near]) ** 2).sum(axis=1) + (tree.root_size * 1e-6) ** 2)
         blended.append((w * values[near]).sum() / w.sum())
     np.testing.assert_allclose(interpolate_smooth(tree, values, pts), blended, rtol=1e-12)
+
+
+def test_a_hole_in_the_oracle_stays_a_hole():
+    """NaN in one place is no limit there; the gradient limiter spread it to every leaf."""
+
+    domain = ApiDomain.from_polygon([(0, 0), (1, 0), (1, 1), (0, 1)])
+
+    def oracle(p):
+        size = 0.05 + 0.1 * p[:, 0]
+        return np.where(np.hypot(p[:, 0] - 0.7, p[:, 1] - 0.7) < 0.15, np.nan, size)
+
+    p = np.random.default_rng(0).uniform(0, 1, (500, 2))
+    size = octree_size_field(domain, h_min=0.02, h_max=0.2, oracle=oracle)(p)
+    far = np.hypot(p[:, 0] - 0.7, p[:, 1] - 0.7) > 0.35
+    assert np.isfinite(size).all()
+    np.testing.assert_allclose(size[far], oracle(p[far]), atol=0.02)

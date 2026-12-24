@@ -165,6 +165,20 @@ class BoundarySegment:
             )
 
 
+def _check_node_ids(mesh: Mesh, where: str) -> None:
+    """Raise ``ValueError`` if the mesh names a node it does not have."""
+    ids = [mesh.elements.ravel()]
+    ids += [s.node_ids for s in mesh.boundaries]
+    ids += [s.back_nodes for s in mesh.boundaries if s.back_nodes is not None]
+    used = np.concatenate(ids)
+    if used.size and (used.min() < 0 or used.max() >= mesh.n_nodes):
+        wrong = used[(used < 0) | (used >= mesh.n_nodes)][0]
+        raise ValueError(
+            f"{where}: a triangle or boundary segment names node {wrong}, "
+            f"but the mesh has {mesh.n_nodes} nodes (counted from 0)"
+        )
+
+
 def _warn_land_data_lost(mesh: Mesh, step: str, result: str) -> None:
     """Warn the caller of ``step`` if ``mesh`` has weir, pipe or periodic data."""
     codes = sorted({int(seg.bc_type) for seg in mesh.boundaries if seg._has_land_data()})
@@ -284,9 +298,9 @@ class Mesh:
         Connectivity (``elements``, per-segment BC labels, node ids and
         paired nodes) is compared exactly; coordinates, bathymetry and the
         heights and coefficients of weirs and pipes use
-        ``np.allclose`` with the supplied tolerances. ``quality`` is
-        ignored — it's a derived attribute and the round-trip path
-        does not preserve it. Anything that is not a mesh is not equal.
+        ``np.allclose`` with the supplied tolerances. Two depths that are
+        both NaN are equal. ``quality`` is ignored — it's a derived attribute
+        and the round-trip path does not preserve it. Anything that is not a mesh is not equal.
         """
         if not isinstance(other, Mesh):
             return False
@@ -304,7 +318,7 @@ class Mesh:
             if self.bathymetry.shape != other.bathymetry.shape:
                 return False
             if not np.allclose(
-                self.bathymetry, other.bathymetry, atol=atol, rtol=rtol
+                self.bathymetry, other.bathymetry, atol=atol, rtol=rtol, equal_nan=True
             ):
                 return False
         if len(self.boundaries) != len(other.boundaries):
@@ -1289,7 +1303,10 @@ def _translated(fn: Callable, origin: np.ndarray) -> Callable:
 
 
 def _translated_on_iter(on_iter: Callable, origin: np.ndarray) -> Callable:
-    """Return ``on_iter`` for a solver whose points are relative to ``origin``."""
+    """Return ``on_iter`` for a solver whose points are relative to ``origin``.
+
+    It gets a copy of the points, so that writing into it does not change the mesh.
+    """
 
     def g(k, p, t):
         return on_iter(k, p + origin, t)
@@ -1297,14 +1314,24 @@ def _translated_on_iter(on_iter: Callable, origin: np.ndarray) -> Callable:
     return g
 
 
-def _translate_domain(domain: Domain, origin: np.ndarray) -> Domain:
-    """Copy of an API or port ``Domain`` with its coordinates relative to ``origin``."""
+def _translate_domain(domain: Domain, origin: np.ndarray, exact: bool = False) -> Domain:
+    """Copy of an API or port ``Domain`` with its coordinates relative to ``origin``.
+
+    With ``exact`` the distance to a polygon is computed from the moved polygon.
+    The solver takes the direction to the boundary from differences over 1.5e-8
+    times the element size, which drown in the rounding of large coordinates.
+    """
+    from admesh._fast_sdf import fast_sdf
+
     x0, y0 = (float(v) for v in origin)
     b = domain.bbox
     new: dict[str, object] = {"bbox": (b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0)}
     for name in ("sdf", "fd", "bathymetry"):
         fn = getattr(domain, name, None)
-        if fn is not None:
+        rings = getattr(fn, "rings", None) if exact else None
+        if rings is not None:
+            new[name] = fast_sdf([np.asarray(r, dtype=np.float64) - origin for r in rings])
+        elif fn is not None:
             new[name] = _translated(fn, origin)
     for name in ("pfix", "pts", "fixed_points", "boundary_polygon"):
         v = getattr(domain, name, None)
@@ -1623,7 +1650,7 @@ def triangulate(
         _h_ref = min(_h_ref, float(h_min))
     _origin = _local_origin(domain.bbox, _h_ref)
     if _origin is not None:
-        domain = _translate_domain(domain, _origin)
+        domain = _translate_domain(domain, _origin, exact=boundary == "free")
         if size_field is not None:
             size_field = _translated(size_field, _origin)
         user_contribs = tuple(_translated(f, _origin) for f in user_contribs)
@@ -1675,7 +1702,7 @@ def triangulate(
     if initial_points is not None:
         opts["initial_points"] = np.asarray(initial_points, dtype=np.float64)
     if on_iter is not None:
-        opts["on_iter"] = on_iter
+        opts["on_iter"] = _translated_on_iter(on_iter, np.zeros(2))
 
     # Resolve the size field. Cases:
     #
@@ -1878,8 +1905,9 @@ def triangulate(
                 _origin = _local_origin(port_domain.bbox, h0)
                 if _origin is not None:
                     fh = _translated(fh, _origin)
-                    domain = _translate_domain(domain, _origin)
-                    port_domain = _translate_domain(port_domain, _origin)  # type: ignore[assignment]
+                    _free = boundary == "free"
+                    domain = _translate_domain(domain, _origin, exact=_free)
+                    port_domain = _translate_domain(port_domain, _origin, exact=_free)  # type: ignore[assignment]
                     pfix = pfix - _origin if pfix.size else pfix
                     if initial_points is not None:
                         opts["initial_points"] = opts["initial_points"] - _origin

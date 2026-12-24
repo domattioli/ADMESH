@@ -559,4 +559,6 @@ def fast_sdf(rings: list[np.ndarray], knn: int = 32, grid_density: float = 1.0) 
             return _sdf_numpy_pruned(px, py, ax, ay, bx, by, prune)
         return _sdf_numpy(px, py, ax, ay, bx, by)
 
+    # Lets ``triangulate`` build the same function for shifted coordinates.
+    sdf.rings = rings  # type: ignore[attr-defined]
     return sdf

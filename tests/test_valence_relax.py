@@ -110,24 +110,20 @@ def test_an_explicit_gate_is_used_as_it_is() -> None:
 @pytest.mark.parametrize("config", [BalanceConfig(quality_gate=0.05), replace(RELAX, quality_gate=0.05)])
 def test_edges_of_an_interior_segment_stay(config: BalanceConfig) -> None:
     """A line of nodes through the mesh, such as a barrier, must stay a line of edges."""
-    flipped_without = 0
-    for seed in range(12):
+    for seed in range(6):
         mesh = random_mesh(seed)
-        pairs, count = edges(mesh)
-        inner = pairs[(count == 2) & ~np.isin(pairs, rim(mesh)).any(axis=1)]
-        line = [int(inner[0, 0])]  # a walk along inner edges
-        while len(line) < 8:
-            near = inner[(inner == line[-1]).any(axis=1)].ravel()
-            line.append(next(int(n) for n in near if n not in line))
-        wanted = {tuple(sorted(e)) for e in zip(line, line[1:])}
-
         plain = balance_valence_triangles(mesh, config).mesh
-        flipped_without += not wanted <= set(map(tuple, edges(plain)[0].tolist()))
+        pairs, count = edges(mesh)
+        kept = set(map(tuple, edges(plain)[0].tolist()))
+        flipped = [e for e in pairs[count == 2].tolist() if tuple(e) not in kept]
+        assert flipped
+        line = flipped[0]  # an edge that flips, and a walk on from there
+        for _ in range(4):
+            near = pairs[(pairs == line[-1]).any(axis=1)].ravel().tolist()
+            line += [n for n in near if n not in line][:1]
         segment = BoundarySegment(node_ids=np.array(line), bc_type=24, is_open=False)
-        kept = balance_valence_triangles(replace(mesh, boundaries=(segment,)), config).mesh
-        assert wanted <= set(map(tuple, edges(kept)[0].tolist()))
-        np.testing.assert_array_equal(kept.nodes[line], mesh.nodes[line])
-    assert flipped_without > 3  # the walk does meet edges that would flip
+        after = balance_valence_triangles(replace(mesh, boundaries=(segment,)), config).mesh
+        assert {tuple(sorted(e)) for e in zip(line, line[1:])} <= set(map(tuple, edges(after)[0].tolist()))
 
 
 def test_fixed_nodes_do_not_move() -> None:

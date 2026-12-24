@@ -17,7 +17,8 @@ All notable changes to this project will be documented in this file.
 - **`balance_valence_triangles` keeps the smallest quality of the mesh.** By default no flip may lower it. Before, a flip could make a triangle of quality 0.05: on the `Block_O` test mesh the minimum fell from 0.59 to 0.21. Fewer edges flip now, 4 instead of 25 on that mesh. For more flips at the same quality use the new `relax=True`; for the old behaviour pass `BalanceConfig(quality_gate=0.05)`. The default of `quality_gate` is now `None`. Edges of a boundary segment inside the mesh, such as a barrier, are no longer flipped.
 - `boundary="free"` warns when triangles reach across a gap that is narrower than the elements, and when the mesh covers less than 75 % of the domain. The meshes are the same as before.
 - `triangulate` checks its arguments. A size that is negative, NaN or infinite, `h_max=0`, empty or NaN `initial_points`, NaN in `Domain.pfix` and a `quality_gate` that is not a pair raise a `ValueError`. Some of these ran out of memory or gave a mesh of the boundary nodes alone. `h_min` above `h_max` and a bounding box that does not hold the outline give a warning. `quality_gate=None` turns the gate off.
-- `read_fort14` raises `Fort14ParseError` for a coordinate that is NaN or infinite and for an element that names a node twice.
+- `read_fort14` raises `Fort14ParseError` for a coordinate that is NaN or infinite and for an element that names a node twice. A damaged count that asks for more than the memory gives the same error, not `MemoryError`. `read_msh` also refuses NaN and infinite x and y.
+- `write_fort14` and `write_msh` raise a `ValueError` for a mesh that names a node it does not have. They wrote a file that the readers refuse.
 - `read_msh` warns when it skips cells that are not 3-node triangles, 2-node lines or points, and raises `GmshParseError` when a file has surface cells but no 3-node triangle.
 
 ### Added
@@ -67,7 +68,11 @@ These fixes change some meshes. Each one has a named cause below.
 - `limit_gradient` no longer runs forever when the size field returns NaN or infinity. Infinity means "no limit here"; NaN raises a `ValueError`.
 - `compose_size_field` and `user_contribs`: a `combine` function other than the minimum no longer gets a list with infinity in it when there is no built-in field, so `np.maximum.reduce` works. An invalid value without `hmin` or `hmax` becomes infinity ("no limit here"), not 1.0. Each contribution warns once, not at every solver step.
 - An `h_max` too large for the domain no longer ends in a Qhull or NumPy error. With `boundary="fixed"` the corners of the outline give a coarse mesh. `boundary="free"` raises a `ValueError` that says so.
-- `medial_method="vdt"`: the result no longer depends on the unit of length (channels in degrees were not refined), and a round basin smaller than the coarsest feature width is refined. It got elements about 3 times too large.
+- `medial_method="vdt"`: the result no longer depends on the unit of length (channels in degrees were not refined), and a round basin smaller than the coarsest feature width is refined. It got elements about 3 times too large. Channels one to two grid cells wide (`h_max / 4` to `h_max / 2`) are refined as well; most of them were missed.
+- `boundary="free"` far from the origin: nodes sit on the outline. On a domain of size 1 at UTM coordinates they were up to 1 % of an element outside, further out up to a whole element.
+- `octree_size_field`: NaN from the oracle in one place no longer makes every size NaN.
+- An `on_iter` callback that writes into its arrays no longer changes the mesh.
+- `Mesh.equals` treats two depths that are both NaN as equal.
 - `background="octree"`: a point on the far edge of the box gets the size of the cell next to it, not of the first cell.
 - Valence statistics and `balance_valence_triangles` treat every node on the rim of the mesh as a boundary node, also when no boundary segment names it. `BalanceConfig.convergence_threshold` is documented as having no effect.
 - `triangulate_batch([])` returns an empty list. `Mesh.equals(x)` is `False` when `x` is not a mesh; it was `NotImplemented`, which counts as true.

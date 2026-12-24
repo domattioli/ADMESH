@@ -555,12 +555,10 @@ def octree_size_field(
         balance=balance,
     )
 
-    # Sample oracle at leaf centers and clip
-    sizes = np.clip(
-        np.asarray(oracle(tree.centers), dtype=np.float64),
-        h_min,
-        h_max,
-    ).copy()
+    # Sample oracle at leaf centers and clip. NaN means "no limit here"; the
+    # limiter below would spread it to every leaf.
+    sizes = np.asarray(oracle(tree.centers), dtype=np.float64)
+    sizes = np.clip(np.where(np.isnan(sizes), h_max, sizes), h_min, h_max)
 
     # Apply gradient limiter if enabled
     if gradient_limit and tree.n_leaves > 1:

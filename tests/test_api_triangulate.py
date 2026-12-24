@@ -385,3 +385,40 @@ def test_other_errors_of_the_solver_pass_through(h_max: float) -> None:
     domain = Domain(sdf=lambda p: np.hypot(p[:, 0], p[:, 1]) - 1.0, bbox=(-1.0, -1.0, 1.0, 1.0))
     with pytest.raises(ValueError, match="my own mistake"):
         admesh.triangulate(domain, h_max=h_max, size_field=broken, quality_gate=(0.0, 0.0))
+
+
+@pytest.mark.parametrize("shift", [(5.0e5, 4.2e6), (1.0e7, 1.0e7)])
+@pytest.mark.parametrize("size_field", [None, lambda p: np.full(len(p), 0.1)], ids=["uniform", "size field"])
+def test_free_boundary_nodes_sit_on_the_outline_far_from_the_origin(shift, size_field) -> None:
+    """Rounding in the distance to the outline left nodes up to a whole element outside."""
+    ring = np.array([(0, 0), (1, 0), (1.3, 0.7), (0.6, 1.2), (0, 1)])
+    near = admesh.Domain.from_polygon(ring)
+    call = dict(h_max=0.1, boundary="free", quality_gate=None, size_field=size_field)
+    mesh = admesh.triangulate(admesh.Domain.from_polygon(ring + shift), **call)
+    outside = near.sdf(mesh.nodes - np.array(shift))
+    assert outside.max() < 1e-7  # 4e-9 is the spacing of floats there
+    assert abs(mesh.n_nodes - admesh.triangulate(near, **call).n_nodes) < 10
+
+
+@pytest.mark.parametrize("boundary", ["fixed", "free"])
+def test_a_callback_that_writes_into_its_arrays_does_not_change_the_mesh(boundary) -> None:
+    domain = admesh.Domain.from_polygon([(0, 0), (1, 0), (1, 1), (0, 1)])
+    call = dict(h_max=0.2, boundary=boundary, quality_gate=None)
+
+    def spoil(k, p, t):
+        p *= 1.01
+        t[:] = 0
+
+    assert admesh.triangulate(domain, on_iter=spoil, **call).equals(admesh.triangulate(domain, **call))
+
+
+def test_free_boundary_with_a_fine_size_field_far_from_the_origin() -> None:
+    """Here ``h_max`` alone needs no local origin, but the size field does."""
+    ring = np.array([(0, 0), (500, 0), (650, 350), (300, 600), (0, 500)])
+    shift = np.array([0.0, 4.2e6])
+    mesh = admesh.triangulate(
+        admesh.Domain.from_polygon(ring + shift), h_max=100.0, boundary="free", quality_gate=None,
+        size_field=lambda p: 20.0 + 0.1 * (p[:, 0] - shift[0]), max_iter=150,
+    )
+    outside = admesh.Domain.from_polygon(ring).sdf(mesh.nodes - shift)
+    assert outside.max() < 1e-5  # 3e-7 near the origin

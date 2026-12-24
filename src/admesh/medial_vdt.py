@@ -207,8 +207,13 @@ def _vdt_on_grid(
     xs: NDArray[np.float64],
     ys: NDArray[np.float64],
     delta: float,
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the sampled signed distance ``D`` and the VDT ``V`` (Eqs. 7, 8).
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Return the signed distance ``D``, the VDT ``V`` (Eqs. 7, 8), ``half`` and ``turn``.
+
+    ``half`` is half the width of the channel at the middle grid points of a
+    channel that is at least one cell wide and has at most three grid points
+    between its sides, along x or along y. ``turn`` is the angle between the
+    normals of the two sides there, pi if they are parallel. Both are 0 elsewhere.
 
     Paper gap: the paper takes the nearest boundary point ``Phi(x)`` from an
     exact boundary description. Only a signed-distance callable is available
@@ -227,6 +232,7 @@ def _vdt_on_grid(
     inside = D < 0.0
     q_list: list[NDArray[np.float64]] = []
     n_list: list[NDArray[np.float64]] = []
+    half, turn = np.zeros((2,) + D.shape)
     for axis in (1, 0):  # edges along x (columns), then along y (rows)
         if axis == 1:
             sl_a = (slice(None), slice(0, -1))
@@ -241,7 +247,8 @@ def _vdt_on_grid(
         t = da / (da - db)
         pa = np.column_stack([X[sl_a][cut], Y[sl_a][cut]])
         pb = np.column_stack([X[sl_b][cut], Y[sl_b][cut]])
-        q_list.append(pa + t[:, None] * (pb - pa))
+        q_cut = pa + t[:, None] * (pb - pa)
+        q_list.append(q_cut)
         ga = np.column_stack([gx[sl_a][cut], gy[sl_a][cut]])
         gb = np.column_stack([gx[sl_b][cut], gy[sl_b][cut]])
         g = ga + t[:, None] * (gb - ga)
@@ -251,8 +258,23 @@ def _vdt_on_grid(
         good = norm > 1e-9
         g = np.where(good[:, None], g / np.where(good, norm, 1.0)[:, None], fallback)
         n_list.append(g)
+        # Sort the crossings along the grid lines. Two in a row on one line, the
+        # first one into the domain and the second one out, are the two sides.
+        line, pos = np.nonzero(cut) if axis == 1 else np.nonzero(cut)[::-1]
+        order = np.lexsort((pos, line))
+        i, j = order[:-1], order[1:]
+        wide = np.abs(np.sum((q_cut[j] - q_cut[i]) * g[j], axis=1))
+        cos = np.clip(np.sum(g[i] * g[j], axis=1), -1.0, 1.0)
+        found = (
+            (line[i] == line[j]) & (da[i] >= 0.0) & (pos[j] - pos[i] <= 3)
+            & (cos < -0.5) & (wide >= (1.0 - 1e-6) * delta)
+        )
+        i, j = i[found], j[found]
+        for at in ((pos[i] + 1 + pos[j]) // 2, (pos[i] + 2 + pos[j]) // 2):
+            here = (line[i], at) if axis == 1 else (at, line[i])
+            half[here], turn[here] = 0.5 * wide[found], np.arccos(cos[found])
     if not q_list:
-        return D, np.zeros(D.shape + (2,))
+        return D, np.zeros(D.shape + (2,)), half, turn
     q = np.vstack(q_list)
     nrm = np.vstack(n_list)
     tree = cKDTree(q)
@@ -261,7 +283,7 @@ def _vdt_on_grid(
     # V = Phi - x = -((x - q) . n) n
     proj = np.einsum("ij,ij->i", rel, nrm[idx])
     V = -proj[:, None] * nrm[idx]
-    return D, V.reshape(D.shape + (2,))
+    return D, V.reshape(D.shape + (2,)), half, turn
 
 
 def _prune_flags(
@@ -408,12 +430,14 @@ def compute_vdt_medial_axis(
     xs = xmin - pad + delta * np.arange(nx)
     ys = ymin - pad + delta * np.arange(ny)
 
-    D, V = _vdt_on_grid(sdf, xs, ys, delta)
+    D, V, half, turn = _vdt_on_grid(sdf, xs, ys, delta)
 
     # Eq. 9: medial axis = {x in P : div V > 0}, central differences.
     div = np.gradient(V[..., 0], delta, axis=1) + np.gradient(V[..., 1], delta, axis=0)
     inside = D < 0.0
-    cluster = inside & (div > 0.0)
+    # Paper gap: a channel narrower than two cells has no such point, because the
+    # central difference reaches over its sides.
+    cluster = inside & ((div > 0.0) | (half > 0.0))
     ma_raw = _thin(cluster)
 
     bl, order_lab, nb, count, cross = _branch_orders(ma_raw)
@@ -428,7 +452,7 @@ def compute_vdt_medial_axis(
         flag_arr = np.zeros(ma_raw.shape, dtype=bool)
         flag_arr[rr, cc] = _prune_flags(
             V, rr, cc, xs, ys, delta_w, theta_max, ell_factor
-        )
+        ) & (turn[rr, cc] < theta_max)
         # Paper gap: the paper prunes "points" of order-1 branches that meet
         # Eq. 12. Pruning is applied here from each free tip inward and stops at
         # the first point that fails Eq. 12, so a branch is shortened rather
@@ -450,6 +474,8 @@ def compute_vdt_medial_axis(
 
     # Eqs. 13-14.
     d_bnd = np.linalg.norm(V, axis=2)
+    # The grid point need not be in the middle of a narrow channel.
+    d_bnd = np.where(ma & (half > 0.0), half, d_bnd)
     # Paper gap: a compact part of the domain, such as a round basin smaller than
     # delta_w, can lose its whole axis to Eq. 12 and would get no refinement. Its
     # deepest point then stands for the axis, which gives a circle its diameter.

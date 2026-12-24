@@ -182,3 +182,42 @@ def test_a_creek_narrower_than_the_grid_does_not_refine_everything():
         Domain.from_polygon(outline), h_max=0.2, medial_method="vdt", max_iter=20, quality_gate=None
     )
     assert mesh.n_nodes < 120  # 88; with the stray points 223
+
+
+@pytest.mark.parametrize("angle", [0.0, 0.4, np.pi / 4, np.pi / 2])
+@pytest.mark.parametrize("cells", [1.3, 1.6, 2.0, 2.4])
+def test_a_channel_with_few_grid_points_across_is_found(cells: float, angle: float) -> None:
+    """The divergence of Eq. 9 needs a channel more than two grid cells wide."""
+    delta = 0.05
+    half = 0.5 * cells * delta
+    outline = np.array([(-1.5, -0.5), (-0.5, -0.5), (-0.5, -half), (0.5, -half), (0.5, -0.5), (1.5, -0.5)])
+    outline = np.vstack([outline, -outline])
+    turn = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+    along = np.column_stack([np.linspace(-0.35, 0.35, 15), np.zeros(15)])
+    for shift in ([0.0, 0.0], [0.0, delta / 2], [0.013, 0.031]):
+        domain = Domain.from_polygon(outline @ turn + shift)
+        size = vdt_size_field(domain, delta, hmin=0.004, hmax=0.2)
+        in_channel = size(along @ turn + shift) / (cells * delta / 4)  # a quarter of the width
+        assert in_channel.min() > 0.85
+        assert in_channel.max() < 2.6
+        wide = size(np.array([[-1.0, 0.25], [1.0, -0.25]]) @ turn + shift)
+        assert (wide > 0.18).all()
+
+
+@pytest.mark.parametrize("cells", [2, 3, 7])
+def test_a_round_basin_of_a_few_grid_cells_gets_a_quarter_of_its_width(cells: int) -> None:
+    angle = np.linspace(0, 2 * np.pi, 64, endpoint=False)
+    radius = 0.05 * cells
+    basin = Domain.from_polygon(radius * np.column_stack([np.cos(angle), np.sin(angle)]) + 0.013)
+    size = vdt_size_field(basin, 0.05, hmin=0.001, hmax=0.8)
+    assert size(np.array([[0.013, 0.013]]))[0] == pytest.approx(radius / 2, rel=0.05)
+
+
+@pytest.mark.parametrize("angle", [0.0, 0.5, np.pi / 4])
+def test_the_tip_of_a_right_corner_is_not_a_channel(angle: float) -> None:
+    """Grid lines cross a corner over a few points only, but its sides do not face each other."""
+    turn = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+    square = Domain.from_polygon(np.array([(-1, -1), (1, -1), (1, 1), (-1, 1)]) @ turn + 0.013)
+    size = vdt_size_field(square, 0.05, hmin=0.01, hmax=0.2)
+    points = np.random.default_rng(0).uniform(-1, 1, (4000, 2)) @ turn + 0.013
+    assert size(points).min() > 0.19

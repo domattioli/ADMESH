@@ -96,7 +96,7 @@ def _damaged(rng, lines: list[str]) -> list[str]:
         case 4:
             lines[k] = " ".join([*tokens, "7"])
         case 5 if tokens:
-            wrong = ["-1", "0", "99", "x", "1e3", "2.0", "", "3 3"]
+            wrong = ["-1", "0", "99", "x", "1e3", "2.0", "", "3 3", "nan", "9" * 13, "9" * 20]
             tokens[int(rng.integers(len(tokens)))] = str(rng.choice(wrong))
             lines[k] = " ".join(tokens)
     return lines
@@ -166,3 +166,31 @@ def test_random_lines_are_neither_lost_nor_invented() -> None:
             for step in pairwise(s.node_ids.tolist())
         )
         assert steps == Counter(frozenset(line.tolist()) for line in lines), text
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("wrong", ["triangle", "segment", "paired node"])
+def test_a_mesh_that_names_a_missing_node_is_not_written(fmt, wrong, tmp_path) -> None:
+    """The reader would refuse the file, so the writer says it first and leaves no file."""
+    write, _, _ = FORMATS[fmt]
+    mesh = Mesh(
+        nodes=np.array([[0.0, 0], [1, 0], [0, 1]]),
+        elements=np.array([[0, 1, 3 if wrong == "triangle" else 2]]),
+        boundaries=(
+            BoundarySegment(np.array([0, 3 if wrong == "segment" else 1]), 0, False),
+            BoundarySegment(
+                np.array([0, 1]), 94, False, back_nodes=np.array([3 if wrong == "paired node" else 2, 1])
+            ),
+        ),
+    )
+    with pytest.raises(ValueError, match=r"names node 3, but the mesh has 3 nodes"):
+        write(mesh, tmp_path / "mesh.txt")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("value", ["nan", "inf"])
+def test_gmsh_node_without_a_place_is_refused(value) -> None:
+    mesh = Mesh(nodes=np.array([[0.0, 0], [1, 0], [0, 1]]), elements=np.array([[0, 1, 2]]))
+    text = _text(write_msh, mesh).replace("2 1.000000", f"2 {value}")
+    with pytest.raises(GmshParseError, match="finite x and y"):
+        read_msh(io.StringIO(text))

@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import _LAND_COLUMNS, BoundarySegment, Mesh, _LandColumns
+from admesh.api import _LAND_COLUMNS, BoundarySegment, Mesh, _check_node_ids, _LandColumns
 from admesh.boundary_types import BoundaryType
 from admesh.share_hint import maybe_log_share_hint
 
@@ -113,6 +113,14 @@ def _parse_count(token: str, cursor: _Cursor, expected: str) -> int:
     return count
 
 
+def _room(shape: tuple[int, ...], dtype: type, cursor: _Cursor, what: str) -> np.ndarray:
+    """Return an empty array, or fail if a damaged count asks for more than the memory."""
+    try:
+        return np.empty(shape, dtype=dtype)
+    except (MemoryError, OverflowError, ValueError):
+        raise cursor.fail(f"a number of {what} that fits in memory", str(shape[0])) from None
+
+
 def _parse_float(token: str, cursor: _Cursor, expected: str) -> float:
     try:
         return float(token)
@@ -194,8 +202,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
             )
 
         # Node block: NN lines of "id x y depth"
-        nodes = np.empty((n_nodes, 2), dtype=np.float64)
-        bathymetry = np.empty(n_nodes, dtype=np.float64)
+        nodes = _room((n_nodes, 2), np.float64, cursor, "nodes")
+        bathymetry = _room((n_nodes,), np.float64, cursor, "nodes")
         for i in range(n_nodes):
             line = cursor.next_line(f"node {i + 1} of {n_nodes}")
             tokens = line.split()
@@ -216,7 +224,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
             bathymetry[i] = -_parse_float(tokens[3], cursor, "float depth")
 
         # Element block: NE lines of "id 3 n1 n2 n3" — 1-based.
-        elements = np.empty((n_elements, 3), dtype=np.int64)
+        elements = _room((n_elements, 3), np.int64, cursor, "elements")
         for i in range(n_elements):
             line = cursor.next_line(f"element {i + 1} of {n_elements}")
             tokens = line.split()
@@ -278,7 +286,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                     bc_code = int(seg_tokens[1])
                 except (TypeError, ValueError):
                     bc_code = 0
-            ids = np.empty(n_seg_nodes, dtype=np.int64)
+            ids = _room((n_seg_nodes,), np.int64, cursor, "boundary nodes")
             for j in range(n_seg_nodes):
                 tok = cursor.next_line(
                     f"open-segment node {j + 1} of {n_seg_nodes}"
@@ -323,7 +331,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                 seg_tokens[0], cursor, "integer land-segment node count"
             )
             bc_code = _parse_int(seg_tokens[1], cursor, "integer IBTYPE")
-            ids = np.empty(n_seg_nodes, dtype=np.int64)
+            ids = _room((n_seg_nodes,), np.int64, cursor, "boundary nodes")
             columns = _LAND_COLUMNS.get(bc_code)
             extra: list[list[float]] = []
             for j in range(n_seg_nodes):
@@ -486,11 +494,12 @@ def write_fort14(
     Raises
     ------
     ValueError
-        If ``precision < 1``.
+        If ``precision < 1``, or if the mesh names a node it does not have.
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")
 
+    _check_node_ids(mesh, "write_fort14")
     open_segs = [s for s in mesh.boundaries if s.is_open]
     land_segs = [s for s in mesh.boundaries if not s.is_open]
     bathy = (

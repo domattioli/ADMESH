@@ -41,6 +41,7 @@ output.
 
 from __future__ import annotations
 
+import math
 import os
 import warnings
 from collections import Counter
@@ -48,7 +49,7 @@ from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import BoundarySegment, Mesh, _warn_land_data_lost
+from admesh.api import BoundarySegment, Mesh, _check_node_ids, _warn_land_data_lost
 from admesh.boundary_types import BoundaryType
 from admesh.fort14 import _open_text
 
@@ -241,11 +242,9 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                     if len(p) < 4:
                         raise cursor.fail("id x y z", " ".join(p))
                     nid = _parse_int(p[0], cursor)
-                    coords[nid] = (
-                        _parse_float(p[1], cursor),
-                        _parse_float(p[2], cursor),
-                        _parse_float(p[3], cursor),
-                    )
+                    coords[nid] = tuple(_parse_float(v, cursor) for v in p[1:4])
+                    if not all(map(math.isfinite, coords[nid][:2])):
+                        raise cursor.fail("finite x and y", " ".join(p))
                 _expect_end(cursor, "$EndNodes")
             elif line == "$Elements":
                 n = _parse_int(cursor.next_line("element count"), cursor)
@@ -449,7 +448,7 @@ def write_msh(
     Raises
     ------
     ValueError
-        If ``precision < 1``.
+        If ``precision < 1``, or if the mesh names a node it does not have.
 
     Warns
     -----
@@ -459,6 +458,7 @@ def write_msh(
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")
+    _check_node_ids(mesh, "write_msh")
     _warn_land_data_lost(mesh, "write_msh", "The .msh file")
 
     bathy = (
