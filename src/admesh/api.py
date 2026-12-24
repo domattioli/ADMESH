@@ -2213,8 +2213,9 @@ def triangulate(
     try:
         p, t = _solve(port_domain, h0, fh, opts)
     except (ValueError, QhullError) as err:
-        # QH6214: too few points, QH6154: all on one line, "zero-size": none at all.
-        nothing_inside = any(code in str(err) for code in ("QH6214", "QH6154", "zero-size array"))
+        # QH6214: too few points, QH6154: all on one line, the others: none at all.
+        codes = ("QH6214", "QH6154", "zero-size array", "no point lies inside the domain")
+        nothing_inside = any(code in str(err) for code in codes)
         if not nothing_inside or not _raised_by_admesh(err):
             raise
         if ring_nodes is None:
