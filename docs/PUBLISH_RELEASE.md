@@ -31,7 +31,7 @@ python scripts/publish_release.py --version 0.2.0
 
 | Option | Effect |
 |---|---|
-| `--version X.Y.Z` | the version to release; the tag is `vX.Y.Z` |
+| `--version X.Y.Z` | the version to release, by default the one in `pyproject.toml`; the tag is `vX.Y.Z` |
 | `--draft` | create a draft release on GitHub |
 | `--no-pypi` | skip the PyPI upload |
 | `--repo owner/repo` | use another GitHub repository |
@@ -40,14 +40,6 @@ The script exits with 0 on success and 1 on failure.
 
 A published GitHub release also starts `.github/workflows/publish.yml`, which
 builds the package and uploads it to PyPI.
-
-## Known problems of the script
-
-- Always give `--version`. The script does not find the version in
-  `pyproject.toml`.
-- It does not find the text of the `CHANGELOG.md` section either, so the
-  release notes say only "Release X.Y.Z". Add the notes on GitHub.
-- The PyPI address it prints at the end is the page of another package.
 
 ## Check
 

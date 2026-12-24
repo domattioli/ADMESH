@@ -74,7 +74,7 @@ def extract_version_from_pyproject() -> Optional[str]:
     try:
         with open("pyproject.toml") as f:
             content = f.read()
-        match = re.search(r'version\s*=\s*["\']([^"\']+ )["\']', content)
+        match = re.search(r'^version\s*=\s*["\']([^"\']+)["\']', content, re.MULTILINE)
         return match.group(1) if match else None
     except Exception as e:
         print(f"⚠️  Could not read pyproject.toml: {e}")
@@ -84,12 +84,12 @@ def extract_version_from_pyproject() -> Optional[str]:
 def extract_release_notes(version: str) -> Optional[str]:
     """Extract release notes for a specific version from CHANGELOG.md."""
     try:
-        with open("CHANGELOG.md") as f:
+        with open("CHANGELOG.md", encoding="utf-8") as f:
             content = f.read()
 
         # Look for section matching the version
         # Patterns: ## v1.0.0, ## [1.0.0], ## Version 1.0.0
-        pattern = rf"^##\s+(?:\[?v?)?{re.escape(version)}(?:\])?.*?(?=^##\s|$)"
+        pattern = rf"^##\s+(?:\[?v?)?{re.escape(version)}(?:\])?.*?(?=^##\s|\Z)"
         match = re.search(pattern, content, re.MULTILINE | re.DOTALL)
 
         if match:
@@ -233,7 +233,7 @@ def main() -> int:
 
     # Step 6: Report success
     release_url = f"https://github.com/{args.repo or 'domattioli/ADMESH'}/releases/tag/v{version}"
-    pypi_url = f"https://pypi.org/project/admesh/{version}/"
+    pypi_url = f"https://pypi.org/project/admesh2D/{version}/"
 
     print("=" * 70)
     print("🎉 Release published successfully!")
