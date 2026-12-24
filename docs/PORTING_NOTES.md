@@ -192,3 +192,96 @@ Lint cleanup in three locked stages. Each edit removes a dead Python local or im
 - **Lessons.**
   - Never compare solver output to pinned input with `==`. The solver leaves about `1e-16` round-off on pinned nodes. The first fixed-mode post-pass used `d_ring == 0.0` and dropped 3 to 4 ring nodes per mesh. Match pinned nodes with a tolerance (`1e-9` here).
   - Do not add a function-local `import warnings` inside `triangulate`. It shadows the module import for the whole function body and raises `UnboundLocalError` on an earlier `warnings.warn` call.
+
+## 2026-12-24 - mesh_size - `build_h` pads the background grid by `hmax`
+
+**MATLAB**: `02_Create_Background_Grid/CreateBackgroundGrid.m` lines 42-45 @ 19b2eb9 take the bounding box of the points and move each side out by `hmax`.
+**Python**: `admesh._stages.mesh_size.build_h`.
+**Substitution**: none. `build_h` used `domain.bbox` without padding, which was a port defect. It now moves each side out by `hmax`.
+**Behavior diff**: before the fix, the outermost grid lines lay on the domain boundary. The solver never updates the outermost cells, the curvature and medial axis terms use one-sided differences there, and a point past the last grid line got `hmax`. In a channel of length 1.06 and width 0.1 (`base=0.2`, `medial_scale=0.1`) the size at the end was 0.2, and 0.025 a little further in. It is now 0.026 at the end. The grid box differs from MATLAB in one respect: MATLAB pads the bounding box of the boundary points, and `build_h` pads `domain.bbox`, which the caller chooses.
+**Impact**: every size field made by `build_h` with at least one active term changes near the edge of the box, and so do its meshes. The grid is larger by `2 * hmax` in each direction. With the default spacing `base / 4` that is 8 cells. A spacing far below `hmax` costs more: on a 2 by 1 domain with `hmax=2` and a spacing of 0.0025 the grid grew from 0.32 to 4.8 million cells, the peak memory from 38 to 557 MB. Callers of the medial axis stage outside `build_h` (`triangulate(medial_method="grid")`) keep their own box.
+**Tests**: `tests/test_mesh_size.py::test_build_h_gives_the_fine_size_at_the_edge_of_the_box` and `::test_build_h_samples_the_grid_of_the_matlab_driver`. The second one compares with `create_background_grid`, which `tests/test_background_grid.py` checks against a MATLAB file.
+
+## 2026-12-24 - mesh_size - `build_h` passes the signed distance to the solver
+
+**MATLAB**: `ADmeshRoutine.m` line 228 passes the signed distance `D`, negative inside, to `09_Mesh_Size/MeshSizeFunction.m`, and line 54 there passes it to `MeshSizeIterativeSolver(h0, D, hmax, hmin, g, delta)`. The C code updates a cell when `D <= 4*hmin`, which holds for every interior cell.
+**Python**: `admesh._stages.mesh_size.build_h`.
+**Substitution**: none. `build_h` passed `np.abs(D)`, which was a port defect. `solve_iter` itself is unchanged.
+**Behavior diff**: with `np.abs(D)` the solver skipped every interior cell farther than `4*hmin` from the boundary, so a size jump in open water stayed. A depth step in a 3 by 2 basin (`base=0.2`, `g=0.2`) gave a size gradient of 4.3 on the solver grid. It is now 0.200003, and the stopping rule of the solver allows 0.2004. Both numbers are the upwind gradient of the C code at the grid nodes inside the domain.
+**Impact**: every size field made by `build_h` with an active term can change in the interior. Sizes never increase, so meshes get the same number of nodes or more.
+**Tests**: `tests/test_mesh_size.py::test_build_h_limits_gradient_far_from_the_boundary`.
+
+## 2026-12-24 - medial_axis - an empty medial axis means infinite distance
+
+**MATLAB**: `05_Medial_Axis/MedialAxisFunction.m` line 85, `MAD = double(bwdist(MA))*abs(Y(1)-Y(2))`. `bwdist` of a mask without any true pixel is `Inf`, so `LFS/R` is limited to `hmax` and the medial term changes nothing.
+**Python**: `admesh._stages.medial_axis.apply_medial_axis`.
+**Substitution**: SciPy `distance_transform_edt` returns finite distances for such a mask, so Python needs its own branch. That branch used `hmax` as the distance, which was a port defect. It now uses `np.inf`.
+**Behavior diff**: with `hmax` as the distance, the size near the boundary became `hmax/R`, or `hmin` if that is larger, on every shape without a medial axis. A disk is one: thinning and the removal of isolated pixels leave nothing of its centre. The unit disk with `h_max=0.25`, `h_min=0.05` and `medial_method="grid"` had 74 nodes. It now has 55, the same mesh as without the medial term.
+**Impact**: `triangulate(medial_method="grid")` and `build_h(medial_scale=...)` on shapes without a medial axis on the grid. Shapes with an axis do not use this branch: a square and an L shape keep their meshes (112 and 169 nodes).
+**Tests**: `tests/test_medial_axis.py::test_disk_without_a_medial_axis_is_not_refined` and `::test_size_follows_the_matlab_formula_where_an_axis_exists`.
+
+## 2026-12-24 - medial_axis - thinning (difference kept)
+
+**MATLAB**: `05_Medial_Axis/MedialAxisFunction.m` lines 82-83, `bwmorph(MA,'skel',inf)` and `bwmorph(MA,'clean',inf)`.
+**Python**: `admesh._stages.medial_axis._skeletonize_zhang_suen` and `_remove_isolated`.
+**Substitution**: Zhang-Suen thinning (1984) replaces `bwmorph(...,'skel',inf)`, because SciPy has no thinning function.
+**Behavior diff**: the two are not equivalent. MathWorks documents that `'skel'` keeps the Euler number, so an object cannot vanish. The Python version can delete one: nothing is left of a 2 by 2 block, and 1 of 23 pixels is left of a diagonal line 2 pixels wide. The docstring of `_skeletonize_zhang_suen` claims more than that.
+**Impact**: `triangulate(medial_method="grid")` and `build_h(medial_scale=...)`. In straight channels of width 0.2 to 0.4 (spacing 0.05, four directions) no axis was lost, and the mean size was 0.93 to 1.06 times the exact value. On disks the axis vanishes, which is harmless since an empty axis means infinite distance.
+
+## 2026-12-24 - curvature - 4th-order stencil for the divergence (difference kept)
+
+**MATLAB**: `04_Curvature_Function/CurvatureFunction.m` line 50, `divergence(X,Y,gradD.x./m,gradD.y./m)`, 2nd-order central differences over 3 cells.
+**Python**: `admesh._stages.curvature.apply_curvature`.
+**Substitution**: `grad_sdf`, 4th-order central differences over 5 cells, replaces `divergence`.
+**Behavior diff**: more accurate on smooth shapes. On a disk of radius 0.3 with spacing 0.05 the largest curvature error is 0.4%, and 2.8% with the MATLAB formula. The direction to the boundary flips at the centreline of a channel, and both stencils read the flip as high curvature. The wider stencil reads it from further away, so channels 4 to 5 cells wide get much smaller elements than in MATLAB.
+**Impact**: `build_h(curvature_scale=...)`, also through `triangulate(channel_refine=True, boundary="free")`. Mean size in straight channels with `build_h(base=0.2, curvature_scale=0.1)` and spacing 0.05, median over 8 positions of the grid. The MATLAB column is the MATLAB formula in the same Python code, not a MATLAB run:
+
+| Channel width | Python | MATLAB formula |
+|---|---|---|
+| 0.10 | 0.026 | 0.027 |
+| 0.15 | 0.031 | 0.034 |
+| 0.20 | 0.043 | 0.168 |
+| 0.25 | 0.060 | 0.170 |
+| 0.30 | 0.171 | 0.170 |
+
+Before `build_h` padded its grid, the sizes at widths 0.20 and 0.25 were 0.173 and 0.179. Matching the MATLAB driver on padding therefore made this difference visible. A smaller `grid_delta` narrows the range of widths that is affected.
+
+## 2026-12-24 - distance, background_grid - one grid node past the box (difference kept)
+
+**MATLAB**: `02_Create_Background_Grid/CreateBackgroundGrid.m` line 54, `xmin:delta:xmax` stops at or before `xmax`.
+**Python**: `admesh._stages.distance.eval_sdf_grid` and `admesh._stages.background_grid.create_background_grid`.
+**Substitution**: `np.arange(xmin, xmax + 0.5*delta, delta)`.
+**Behavior diff**: this corrects the stage 02 entry of 2026-06-08, which says that the range equals the MATLAB one. It has one node more when the last partial cell is longer than half a cell: length 1.03 with spacing 0.05 gives 21 nodes in MATLAB and 22 in Python.
+**Impact**: none measured. On a grid padded by `hmax` the extra node changed the size inside the domain by at most 2e-15. It is useful for callers that do not pad, because it covers the edge of the box.
+
+## 2026-12-24 - distmesh - boundary cleanup repeats until nothing changes (difference kept)
+
+**MATLAB**: `10_Distmesh_2d/distADMESH.m` line 221 calls `BoundaryCleanUp(P,T,C)` once.
+**Python**: `admesh._stages.distmesh._boundary_cleanup` repeats the same pass until the number of triangles stays the same.
+**Substitution**: a loop around the ported pass.
+**Behavior diff**: removing a sliver at the boundary can expose another one. MATLAB leaves it, Python removes it. A hand-made example with 5 triangles keeps 4 in MATLAB and 2 in Python.
+**Impact**: none seen on real meshes. In 100 `triangulate()` calls the step removed no triangle.
+
+## 2026-12-24 - distmesh - the pass counter starts at 0 (difference kept)
+
+**MATLAB**: `10_Distmesh_2d/distADMESH.m` line 88, `for k = 1:niter`, with the tests on `k` at lines 162 and 204.
+**Python**: `admesh._stages.distmesh.distmesh2d_admesh` starts at `k = 0` and keeps the same tests.
+**Substitution**: 0-based loop counter.
+**Behavior diff**: density control runs at the 76th pass, not the 75th. The best mesh comes from the last 49 passes, not the last 50.
+**Impact**: only the `PTS` path, `admesh.routine.triangulate(pts, ...)`. One of 8 test meshes changed: its minimum quality is 0.65, and 0.69 with the MATLAB count.
+
+## 2026-12-24 - distmesh - retriangulation tolerance 0.5 (difference kept)
+
+**MATLAB**: the driver calls `distADMESH.m` (`ADmeshRoutine.m` line 272), which sets `ttol = .01` at line 38. The older `distmesh2d.m` sets `ttol = .5`.
+**Python**: `admesh._stages.distmesh.distmesh2d_admesh` uses `ttol = 0.5`.
+**Substitution**: none. The port follows `distmesh2d.m`.
+**Behavior diff**: Python makes a new triangulation only after larger moves of the nodes.
+**Impact**: only the `PTS` path. With 0.01 the minimum quality was higher in 5 of 8 test meshes and lower in none.
+
+## 2026-12-24 - inpaint - `lsqr` instead of a direct solution (difference kept)
+
+**MATLAB**: `13_In_Paint_NaNs/inpaint_nans.m` line 189 solves the least-squares system with `\`.
+**Python**: `admesh._stages.inpaint` uses `scipy.sparse.linalg.lsqr` with its default tolerances of 1e-6.
+**Substitution**: an iterative solver replaces the direct one, because SciPy has no sparse least-squares factorization.
+**Behavior diff**: depths filled into a gap differ from the direct solution by up to 4e-6 for a gap of 10 by 10 cells and 1e-4 for 40 by 40 cells, on depths of 46 to 80. That is above the reference tolerance of this repository. With `atol=btol=1e-12` the last number is 5e-11.
+**Impact**: `build_h(bathymetry=...)` when the bathymetry has missing values on the grid. Too small to matter for element sizes.
