@@ -93,7 +93,7 @@ def triangulate_batch(
 
     # Resolve n_jobs
     if n_jobs is None:
-        n_jobs = min(len(domains_list), os.cpu_count() or 1)
+        n_jobs = max(min(len(domains_list), os.cpu_count() or 1), 1)
     if n_jobs < 1:
         raise ValueError(f"n_jobs must be >= 1, got {n_jobs}")
 

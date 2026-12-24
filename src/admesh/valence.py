@@ -18,7 +18,11 @@ if TYPE_CHECKING:
 
 @dataclass
 class BalanceConfig:
-    """Parameters governing the edge-flip valence balancing algorithm."""
+    """Parameters governing the edge-flip valence balancing algorithm.
+
+    ``convergence_threshold`` has no effect. The algorithm stops after a pass
+    without a flip. The field is kept so that existing calls still work.
+    """
     ideal_valence: int = 6
     max_iterations: int = 20
     convergence_threshold: float = 0.01
@@ -74,9 +78,17 @@ def _valence_stats(valence: np.ndarray, ideal: int, interior: np.ndarray) -> Val
 
 
 def _boundary_mask(mesh: "Mesh") -> np.ndarray:
+    """Nodes on the rim of the mesh, and nodes that a boundary segment names.
+
+    A rim node counts even if no segment names it, as in a mesh from a file
+    without boundary lines or on the back side of a weir.
+    """
     mask = np.zeros(mesh.n_nodes, dtype=bool)
     for seg in mesh.boundaries:
         mask[seg.node_ids] = True
+    edges = np.sort(np.concatenate([mesh.elements[:, k] for k in ([0, 1], [1, 2], [2, 0])]), axis=1)
+    unique, count = np.unique(edges, axis=0, return_counts=True)
+    mask[unique[count == 1]] = True
     return mask
 
 

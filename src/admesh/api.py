@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, NamedTuple
 
 import numpy as np
+from scipy.spatial import QhullError
 
 from admesh.boundary_types import BoundaryType
 
@@ -284,10 +285,10 @@ class Mesh:
         heights and coefficients of weirs and pipes use
         ``np.allclose`` with the supplied tolerances. ``quality`` is
         ignored — it's a derived attribute and the round-trip path
-        does not preserve it.
+        does not preserve it. Anything that is not a mesh is not equal.
         """
         if not isinstance(other, Mesh):
-            return NotImplemented  # type: ignore[return-value]
+            return False
         if self.nodes.shape != other.nodes.shape:
             return False
         if self.elements.shape != other.elements.shape:
@@ -355,6 +356,8 @@ class Mesh:
                 label = f"code={code}"
                 if code == 0 and not seg.is_open:
                     label = f"LAND {label}"  # the member for 0 is named OPEN
+                elif code == 1:
+                    label = f"ISLAND {label}"  # the member for 1 is named MAINLAND
                 elif isinstance(seg.bc_type, BoundaryType):
                     label = f"{seg.bc_type.name} {label}"
                 lines.append(
@@ -1241,6 +1244,19 @@ def _translate_domain(domain: Domain, origin: np.ndarray) -> Domain:
     return dataclasses.replace(domain, **new)  # type: ignore[arg-type]
 
 
+def _too_few_seeds(sdf: Callable, bbox, h0: float, pfix: np.ndarray) -> bool:
+    """True if the solver's start lattice and the fixed points make no triangle."""
+    x0, y0, x1, y1 = (float(v) for v in bbox)
+    xs = np.arange(x0, x1 + h0, h0)
+    ys = np.arange(y0, y1 + h0 * 3 ** 0.5 / 2, h0 * 3 ** 0.5 / 2)
+    if len(xs) * len(ys) > 1_000_000:
+        return False
+    x, y = np.meshgrid(xs, ys)
+    x[1::2] += h0 / 2
+    pts = np.column_stack([x.ravel(), y.ravel()])
+    return int((np.asarray(sdf(pts)) < 1e-3 * h0).sum()) + len(pfix) < 4
+
+
 def _solve(port_domain, h0: float, fh: Callable | None, opts: dict) -> tuple:
     """Run distmesh on a port ``Domain`` and return ``(p, t)``.
 
@@ -1837,7 +1853,17 @@ def triangulate(
                 fixed_points=pfix,
             )
 
-    p, t = _solve(port_domain, h0, fh, opts)
+    try:
+        p, t = _solve(port_domain, h0, fh, opts)
+    except (ValueError, QhullError) as err:
+        # QH6214: too few points, QH6154: all on one line.
+        flat = isinstance(err, QhullError) and ("QH6214" in str(err) or "QH6154" in str(err))
+        if not flat and not _too_few_seeds(port_domain.fd, port_domain.bbox, h0, pfix):
+            raise
+        raise ValueError(
+            f"triangulate: the element size {h0:.6g} is too coarse for this domain, too few "
+            "nodes fall inside it. Use a smaller h_max."
+        ) from err
     nodes = np.asarray(p, dtype=np.float64)
     elements = np.asarray(t, dtype=np.int64)
 

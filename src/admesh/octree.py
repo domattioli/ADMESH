@@ -381,6 +381,9 @@ def locate(tree: Octree, pts: np.ndarray) -> np.ndarray:
         leaf_dict[(int(d), int(x), int(y))] = i
 
     max_depth = int(np.max(depth))
+    # Root cells per axis. A point on the far edge belongs to the last cell.
+    n_x = int((ix >> depth).max()) + 1
+    n_y = int((iy >> depth).max()) + 1
     result = np.zeros(len(pts), dtype=np.intp)
 
     for m, (px, py) in enumerate(pts):
@@ -392,8 +395,8 @@ def locate(tree: Octree, pts: np.ndarray) -> np.ndarray:
         # Start at max depth and walk up
         for d in range(max_depth, -1, -1):
             s_d = s0 / (2**d)
-            cell_ix = int((px - x0) / s_d)
-            cell_iy = int((py - y0) / s_d)
+            cell_ix = min(int((px - x0) / s_d), (n_x << d) - 1)
+            cell_iy = min(int((py - y0) / s_d), (n_y << d) - 1)
 
             if (d, cell_ix, cell_iy) in leaf_dict:
                 result[m] = leaf_dict[(d, cell_ix, cell_iy)]

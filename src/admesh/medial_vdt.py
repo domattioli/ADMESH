@@ -290,7 +290,7 @@ def _prune_flags(
         ell = np.maximum(ell, np.linalg.norm(foot - (p2 + v2), axis=1))
         n2 = np.linalg.norm(v2, axis=1)
         denom = nv * n2
-        ok = denom > 1e-12
+        ok = denom > 1e-12 * delta_w ** 2  # both are lengths squared
         cosang = np.ones(len(rr))
         cosang[ok] = np.einsum("ij,ij->i", v[ok], v2[ok]) / denom[ok]
         theta = np.maximum(theta, np.arccos(np.clip(cosang, -1.0, 1.0)))
@@ -450,12 +450,19 @@ def compute_vdt_medial_axis(
 
     # Eqs. 13-14.
     d_bnd = np.linalg.norm(V, axis=2)
+    # Paper gap: a compact part of the domain, such as a round basin smaller than
+    # delta_w, can lose its whole axis to Eq. 12 and would get no refinement. Its
+    # deepest point then stands for the axis, which gives a circle its diameter.
+    parts, n_parts = ndimage.label(inside)
+    bare = np.setdiff1d(np.arange(1, n_parts + 1), parts[ma])
+    if bare.size:
+        deepest = ndimage.maximum_position(-D, parts, bare)
+        ma[tuple(np.array(deepest).T)] = True
     if ma.any():
         d_ma = ndimage.distance_transform_edt(~ma) * delta
     else:
-        # Paper gap: no medial axis (or all of it pruned) leaves d(x, MA)
-        # undefined; use the bbox diagonal so f_w is large and the size field
-        # saturates at hmax.
+        # No grid point lies inside the domain, so d(x, MA) is undefined; use the
+        # bbox diagonal so f_w is large and the size field saturates at hmax.
         d_ma = np.full(D.shape, float(np.hypot(xmax - xmin, ymax - ymin)))
     width = 2.0 * (d_bnd + d_ma)
 

@@ -3,6 +3,10 @@
 Source commit pin: 19b2eb9f078a648daec3fd40d5d4c6e072f467ac
 """
 
+from admesh._numba_cache import ensure_numba_cache as _ensure_numba_cache
+
+_ensure_numba_cache()  # before any module that compiles with Numba
+
 from admesh import domains as domains  # noqa: F401  (registers admesh.domains)
 from admesh.api import (
     BoundarySegment,

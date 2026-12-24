@@ -295,8 +295,7 @@ import admesh.domains
 # Legacy access
 domain_obj = admesh.domains.UNIT_SQUARE
 # Convert to new format
-from admesh.api import domain_from_sdf
-domain = domain_from_sdf(domain_obj.fd, bbox=domain_obj.bbox)
+domain = admesh.Domain(sdf=domain_obj.fd, bbox=domain_obj.bbox)
 ```
 
 New code should use the file-based or registry-based loaders.

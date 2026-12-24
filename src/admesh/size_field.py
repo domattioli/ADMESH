@@ -44,12 +44,13 @@ def _sanitize_user_value(
     *,
     hmin: float | None,
     hmax: float | None,
-) -> np.ndarray:
-    """Clamp NaN / non-positive / out-of-range values, warn on changes.
+    warn: bool = True,
+) -> tuple[np.ndarray, bool]:
+    """Clamp NaN / non-positive / out-of-range values.
 
-    Accepts ``hmin``/``hmax`` as ``None`` to mean "no clamp on that
-    side"; if both are ``None`` we fall back to a permissive sanitize
-    that only rejects NaN and non-positive values.
+    Returns the values and whether any changed. ``None`` for ``hmin`` or
+    ``hmax`` means "no clamp on that side". An invalid value then counts as "no
+    opinion": it becomes infinity, which the default minimum ignores.
     """
     cleaned = values.copy()
     bad_nan = np.isnan(cleaned)
@@ -70,24 +71,25 @@ def _sanitize_user_value(
         + bad_too_large.sum() + bad_too_small.sum()
     )
     if n_bad == 0:
-        return cleaned
+        return cleaned, False
 
-    fill_lo = hmin if hmin is not None else 1.0
-    fill_hi = hmax if hmax is not None else 1.0
+    fill_hi = hmax if hmax is not None else np.inf
+    fill_lo = hmin if hmin is not None else fill_hi
     cleaned[bad_nan] = fill_hi
     cleaned[bad_nonpositive] = fill_lo
     cleaned[bad_too_large] = fill_hi
     cleaned[bad_too_small] = fill_lo
 
-    name = getattr(fn, "__qualname__", repr(fn))
-    warnings.warn(
-        f"size-field contribution {name!r} produced {n_bad} invalid value(s) "
-        f"(NaN / non-positive / out of [hmin, hmax]); clamped to "
-        f"[{hmin!r}, {hmax!r}]",
-        UserWarning,
-        stacklevel=3,
-    )
-    return cleaned
+    if warn:
+        name = getattr(fn, "__qualname__", repr(fn))
+        warnings.warn(
+            f"size-field contribution {name!r} produced {n_bad} invalid value(s) "
+            f"(NaN / non-positive / out of [hmin, hmax]); clamped to "
+            f"[{hmin!r}, {hmax!r}]",
+            UserWarning,
+            stacklevel=3,
+        )
+    return cleaned, True
 
 
 def compose_size_field(
@@ -109,10 +111,12 @@ def compose_size_field(
     user_contribs
         Phase-2 user-supplied contributions. Each is sanitized against
         ``hmin``/``hmax`` (NaN, non-positive, out-of-range values
-        clamped with a :class:`UserWarning`).
+        clamped with a :class:`UserWarning`, once per contribution).
     combine
         Phase-2 reduction: takes a list of ``(N,)`` arrays, returns
-        ``(N,)``. Default ``np.minimum.reduce`` (refinement-only).
+        ``(N,)``. Default ``np.minimum.reduce`` (refinement-only). The first
+        array is the Phase-1 result; without ``builtins`` the list holds the
+        user contributions alone.
     hmin, hmax
         Optional clamp bounds applied to user contributions before
         Phase 2 combination. ``None`` disables clamping on that side.
@@ -125,6 +129,7 @@ def compose_size_field(
     """
     builtins_t = tuple(builtins)
     user_t = tuple(user_contribs)
+    warned = [False] * len(user_t)
 
     def _composed(pts: np.ndarray) -> np.ndarray:
         pts_arr = np.asarray(pts, dtype=np.float64)
@@ -134,27 +139,22 @@ def compose_size_field(
             )
 
         # Phase 1 — always min-stack.
-        phase1_inputs = [_evaluate(f, pts_arr) for f in builtins_t]
-        if phase1_inputs:
-            phase1 = np.minimum.reduce(phase1_inputs)
-        else:
-            # Empty builtins → no constraint from Phase 1; act as +inf so
-            # min-combine with user contribs degenerates to user only.
-            phase1 = np.full(pts_arr.shape[0], np.inf, dtype=np.float64)
-
+        parts = []
+        if builtins_t:
+            parts.append(np.minimum.reduce([_evaluate(f, pts_arr) for f in builtins_t]))
+        elif not user_t:
+            return np.full(pts_arr.shape[0], np.inf, dtype=np.float64)
         if not user_t:
-            return phase1
+            return parts[0]
 
         # Phase 2 — sanitize each user contribution, then combine.
-        user_results = [
-            _sanitize_user_value(
-                f, _evaluate(f, pts_arr), hmin=hmin, hmax=hmax
+        for i, f in enumerate(user_t):
+            values, changed = _sanitize_user_value(
+                f, _evaluate(f, pts_arr), hmin=hmin, hmax=hmax, warn=not warned[i]
             )
-            for f in user_t
-        ]
-        return np.asarray(
-            combine([phase1, *user_results]), dtype=np.float64
-        )
+            warned[i] |= changed
+            parts.append(values)
+        return np.asarray(combine(parts), dtype=np.float64)
 
     return _composed
 
@@ -176,7 +176,8 @@ def limit_gradient(
     Parameters
     ----------
     fh
-        Size field, ``(N, 2) -> (N,)``.
+        Size field, ``(N, 2) -> (N,)``. Infinity means "no limit here"; the
+        result is then set by the sizes around it.
     bbox
         ``(xmin, ymin, xmax, ymax)`` of the region to limit.
     g
@@ -191,6 +192,12 @@ def limit_gradient(
         Bilinear interpolant of the limited grid, ``(N, 2) -> (N,)``.
         Points outside the padded grid are extrapolated. Bilinear lookup
         can exceed ``fh`` by up to about ``g * delta`` next to a jump.
+
+    Raises
+    ------
+    ValueError
+        If ``fh`` returns NaN, minus infinity, or no finite value at all. The
+        solver would never finish.
     """
     x0, y0, x1, y1 = (float(v) for v in bbox)
     diag = float(np.hypot(x1 - x0, y1 - y0))
@@ -206,6 +213,12 @@ def limit_gradient(
     ys = np.arange(y0 - 2 * delta, y1 + 2 * delta, delta)
     X, Y = np.meshgrid(xs, ys)
     H = np.asarray(fh(np.c_[X.ravel(), Y.ravel()]), dtype=np.float64).reshape(X.shape)
+    finite = np.isfinite(H)
+    if not finite.all():
+        if not finite.any() or not (finite | (H == np.inf)).all():
+            raise ValueError("limit_gradient: the size field must not be NaN, -inf or infinite everywhere")
+        # No limited size can be larger than this, so it acts as infinity.
+        H = np.where(finite, H, H[finite].max() + g * (diag + 8 * delta))
     Hs = solve_iter(H, np.zeros_like(H), H.max(), H.min(), g, delta)
     interp = RegularGridInterpolator(
         (ys, xs), Hs, bounds_error=False, fill_value=None
