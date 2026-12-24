@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from test_structural_fuzz import _random_rings
 
 import admesh
 from admesh import _fast_sdf
@@ -109,6 +110,18 @@ def test_same_mesh_as_port(case, boundary, force_step, monkeypatch):
     want, got = _both(monkeypatch, dom, boundary=boundary, **kw)
     assert len(want.elements) > 0
     _assert_same(want, got)
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize("boundary", ["fixed", "free"])
+def test_same_mesh_as_port_on_random_domains(boundary, monkeypatch):
+    """Holes close to the coast are where skipping a distance is easiest to get wrong."""
+    for seed in range(20):
+        rings, h = _random_rings(seed)
+        want, got = _both(
+            monkeypatch, _domain_from_polygon(rings), h_max=h, max_iter=40, boundary=boundary
+        )
+        _assert_same(want, got)
 
 
 def test_same_frames_and_warm_start_as_port():

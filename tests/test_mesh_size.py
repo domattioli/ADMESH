@@ -65,6 +65,24 @@ def test_solve_iter_numba_matches_python() -> None:
     np.testing.assert_allclose(h_py, h_nb, atol=1e-10)
 
 
+@pytest.mark.skipif(not _HAVE_NUMBA, reason="numba not available")
+@pytest.mark.parametrize(
+    "shape", [(1, 1), (1, 7), (7, 1), (2, 9), (3, 12), (12, 3), (9, 16)], ids=str
+)
+def test_solve_iter_numba_matches_python_on_rough_fields(shape: tuple[int, int]) -> None:
+    """Jumps in both directions, cells switched off by ``D``, grids that are not square."""
+    rng = np.random.default_rng(0)
+    for g in (0.05, 0.2, 0.5):
+        h0 = rng.uniform(0.02, 0.4, shape)
+        D = rng.uniform(-0.3, 0.3, shape)  # cells with D > 4 * hmin keep their size
+        kw = {"hmax": 0.4, "hmin": 0.02, "g": g, "delta": 0.05}
+        h_py = solve_iter(h0, D, use_numba=False, **kw)
+        for order in "CF":
+            h_nb = solve_iter(h0.copy(order), D.copy(order), use_numba=True, **kw)
+            np.testing.assert_allclose(h_nb, h_py, atol=1e-10, rtol=0)
+        assert min(shape) < 3 or not np.array_equal(h_py, h0)
+
+
 def test_solve_iter_gated_by_hmin() -> None:
     # When D > 4*hmin everywhere, NO cells update — output equals h0.
     h0, _ = _make_inputs()
