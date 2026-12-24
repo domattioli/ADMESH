@@ -155,3 +155,69 @@ channels. The harm on disks goes away with the fix in 2a.
 **Recorded?** No. The docstring says that `docs/PORTING_NOTES.md` has an entry. It has none.
 
 **Recommendation: document as intended**, and correct the docstring.
+
+## 3. The ADMESH version of the mesh solver
+
+These differences are in `distmesh2d_admesh`, which runs only for a `PTS` target, through
+`admesh.routine.triangulate(pts, ...)`. The public `admesh.triangulate()` never calls it. The one exception
+is the cleanup step in 3c, which `distmesh2d` shares.
+
+Each variant below was made by changing one line in a scratch copy of the function. Eight cases were run:
+square, L, 96-vertex disk and dumbbell, each with a uniform size (0.1) and a graded size (0.05 to 0.15), seed 0.
+
+### 3a. Retriangulation tolerance
+
+| | Source | Line |
+|---|---|---|
+| MATLAB driver | `M/01_ADMESH_Routine/ADmeshRoutine.m:272` | `gui.MESH = distADMESH(PTS,Dist,H,...)` |
+| MATLAB | `M/10_Distmesh_2d/distADMESH.m:38` | `ttol    = .01;` |
+| MATLAB, older file | `M/10_Distmesh_2d/distmesh2d.m:38` | `ttol    = .5;` |
+| Python | `P/distmesh.py:690` | `ttol = 0.5` |
+
+The Python function is a port of `distmesh2d.m`. The driver calls `distADMESH.m`. The two files are the
+same algorithm apart from `ttol`. `distmesh2d.m` cannot run with the helper files next to it: line 56 calls
+`rejectionMethod(p,phi.f,MeshFun,geps)`, but `rejectionMethod.m:1` takes two arguments.
+
+| Case | Python, 0.5 | MATLAB, 0.01 |
+|---|---|---|
+| Square, uniform | 110n, q 0.60/0.963 | 126n, q 0.75/0.976 |
+| L, uniform | 176n, q 0.35/0.975 | 190n, q 0.70/0.981 |
+| Dumbbell, uniform | 261n, q 0.54/0.974 | 261n, q 0.75/0.976 |
+| Disk, uniform | 362n, q 0.77/0.986 | 362n, q 0.84/0.988 |
+| Disk, graded | 338n, q 0.72/0.982 | 338n, q 0.74/0.981 |
+| Square, L and dumbbell, graded | 91n, 108n, 139n | same node count and minimum quality |
+
+**Recorded?** No. **Recommendation: fix, low priority.** Minimum quality rose in five of eight cases and
+fell in none. Only the `PTS` path changes.
+
+### 3b. The iteration counter starts at 0
+
+| | Source | Line |
+|---|---|---|
+| MATLAB | `M/10_Distmesh_2d/distADMESH.m:88` | `for k = 1:niter` |
+| MATLAB | `M/10_Distmesh_2d/distADMESH.m:162`, `:204` | `mod(k,densityctrlfreq) == 0`, `if k > (niter-50)` |
+| Python | `P/distmesh.py:741-742`, `:765`, `:815` | `k = 0`, `while k < niter:`, then the same tests on `k` |
+
+Density control runs at the 76th pass, not the 75th. The best mesh is chosen from the last 49 passes, not
+the last 50. In seven of eight cases nodes, triangles and quality were the same. The graded L kept 108 nodes
+and its minimum quality went from 0.65 to 0.69 with the MATLAB count.
+
+**Recorded?** No. **Recommendation: leave.** Change it only together with 3a.
+
+### 3c. Boundary cleanup repeats
+
+| | Source | Line |
+|---|---|---|
+| MATLAB | `M/10_Distmesh_2d/distADMESH.m:221`, `BoundaryCleanUp.m:64` | `T = BoundaryCleanUp(P,T,C);`, one pass that ends with `t(badT,:) = [];` |
+| Python | `P/distmesh.py:399-403` | `while t.size and len(t) != prev:` around the single pass |
+
+**Small example.** Points (0,0), (1,0), (0.5,0.02), (0.5,0.05), (0.5,1) and triangles
+`[0,1,2] [0,2,3] [1,3,2] [0,3,4] [1,4,3]`. The first triangle is a sliver on the boundary. Removing it
+exposes two more. MATLAB keeps 4 triangles, Python keeps 2.
+
+**Effect on real meshes: not reproduced.** One pass and repeated passes gave the same mesh in all eight cases
+above. The step also runs in the default `triangulate()` (`P/distmesh.py:300`). In 100 default calls (5 domains,
+2 sizes, 5 seeds, both boundary modes) it removed no triangle at all.
+
+**Recorded?** In the docstring of `_boundary_cleanup`, not in `docs/PORTING_NOTES.md`.
+**Recommendation: document as intended.**
