@@ -77,7 +77,7 @@ Each download is checked against its SHA-256 hash. See the [Registry API contrac
 
 Two branches of ADMESH descend from the [2012 original](https://github.com/coltonjconroy/ADMESH) by [Colton Conroy](https://github.com/coltonjconroy) et al. The original group's MATLAB line is ADMESH+ v3 ([OSU-CHIL/ADMESH](https://github.com/OSU-CHIL/ADMESH); [10.5281/zenodo.10009711](https://doi.org/10.5281/zenodo.10009711)), maintained by [Younghun Kang](https://github.com/Younghun-Kang) and [Ethan Kubatko](https://ceg.osu.edu/people/kubatko.3). This repository, by [Dominik Mattioli](https://github.com/domattioli), is the 2012 library in Python, with the MATLAB source alongside at [`src/matlab/`](src/matlab/).
 
-Numba kernels cut the Western North Atlantic benchmark from 1257.5 s (v0.2.1) to 47.2 s (v0.5.0). `triangulate_batch` meshes several domains 5.09x faster on 8 workers than a serial loop. Method and tables: [`docs/BENCHMARK_DELIVERABLE.md`](docs/BENCHMARK_DELIVERABLE.md#12-numba-kernel-and-batch-meshing-benchmarks).
+Numba kernels cut the Western North Atlantic benchmark from 1257.5 s (v0.2.1) to 47.2 s (v0.5.0). `triangulate_batch` meshes several domains 5.09x faster on 8 workers than a serial loop. Method and tables: [`docs/BENCHMARK_DELIVERABLE.md`](docs/BENCHMARK_DELIVERABLE.md).
 
 ## Limitations
 
