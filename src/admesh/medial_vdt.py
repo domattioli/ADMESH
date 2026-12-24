@@ -8,8 +8,7 @@ This module implements the medial-axis and width-function procedure of
 
 It is written from Section 2 of that article (Eqs. 7-14 and Appendix A) and
 adds nothing beyond it except the numerical choices listed under "Paper gap"
-in the code comments. It is an additive, opt-in size-field contribution; the
-faithful-port stages are not touched.
+in the code comments. It is an opt-in size-field contribution.
 
 Procedure (paper section and equation numbers in brackets)
 ----------------------------------------------------------

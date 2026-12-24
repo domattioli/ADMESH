@@ -50,7 +50,7 @@ the first node. Nodes and triangles are the same. Such files still load, and
 `read_fort14` followed by `to_fort14` returns them unchanged. ADCIRC closes a
 ring with code 1 itself, so an unedited file still describes the same walls.
 
-Convert an old file if you add an open boundary to it, or if you use it with
+Convert an old file before you add an open boundary to it, or before you use it with
 tools that tell coast from islands by the code, such as SCHISM with WWM,
 adcircpy, pyschism, OCSMesh or ADMESH+. Do not use this on files with open
 boundaries or weirs:

@@ -511,7 +511,7 @@ def mesh_from_description(data: dict[str, Any]) -> Mesh:
     -----
     Without ``h_min`` every edge is close to ``h_max``. With it, edges shrink
     towards ``h_min`` where the water is narrow (``channel_refine=True``). The
-    advisory quality gate of :func:`admesh.triangulate` is off here, because a
+    quality gate of :func:`admesh.triangulate` is off here, because a
     sharp corner in the outline limits quality; look at ``mesh.quality``. For
     other options, pass ``compile_description(data).domain`` to
     :func:`admesh.triangulate`.

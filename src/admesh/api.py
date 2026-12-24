@@ -1,14 +1,4 @@
-"""Public Pythonic API for admesh2D v1.
-
-Defined by ``specs/001-pythonize-and-fort14-integration/`` —
-``data-model.md`` (entity shapes), ``contracts/python-api.md`` (public
-signatures), ``quickstart.md`` (idealized usage).
-
-This module is **strictly additive** to the faithful-port surface in
-``admesh/<stage>.py``. Constitution Principle I — no edits to the 13
-faithful-port stage modules are made by this layer; it only adapts
-their inputs and outputs.
-"""
+"""Public Python API of ADMESH."""
 
 from __future__ import annotations
 
@@ -412,10 +402,12 @@ class Domain:
         Optional ``(K, 2)`` array of fixed points the triangulator must
         keep.
     pts
-        Optional ``(P, 2)`` array of boundary discretization points.
+        Optional ``(P, 2)`` array with the vertices of the outline.
+        ``triangulate(boundary="fixed")`` needs it.
     bc_segments
-        Optional pre-labeled boundary metadata that flows through to
-        the output mesh.
+        Optional boundary segments for the new mesh. Their node ids must be
+        ids of the new mesh. If one does not exist there, :func:`triangulate`
+        warns and derives the boundary itself.
     bathymetry
         Optional callable ``points (N, 2) -> elevation (N,)``, positive up.
         :func:`triangulate` evaluates it at the nodes of the new mesh.
@@ -1597,8 +1589,8 @@ def triangulate(
     h_max : float or None
         Target maximum edge length. If None, defaults to bbox_diagonal / 20.
     h_min : float or None
-        Minimum edge length for size field composition. Without a size field
-        it does not refine: the target stays ``h_max`` or its default.
+        Lower bound for the element sizes. Alone it does not refine: the
+        target stays ``h_max`` or its default.
     size_field : callable or None
         Pre-composed size field function: target edge length at ``(N, 2)``
         points. Sizes below ``h_max`` lower the initial lattice spacing of the
@@ -1609,7 +1601,8 @@ def triangulate(
         non-positive sizes are replaced by ``h_max`` with a ``UserWarning``.
     user_contribs : tuple of callables
         User-defined size field contributions. Sizes below ``h_max`` work as
-        for ``size_field``.
+        for ``size_field``. Ignored with a ``UserWarning`` when ``size_field``
+        is given.
     combine : callable
         Function to combine multiple size fields (default: np.minimum.reduce).
     background : str
@@ -1620,8 +1613,9 @@ def triangulate(
     max_iter : int or None
         Maximum iterations for mesh generation.
     quality_gate : tuple[float, float] or None
-        Advisory (min_q, mean_q) thresholds. Default: (0.30, 0.60). Pass None
-        or (0.0, 0.0) to disable the gate.
+        Smallest and mean quality that the mesh must reach; a lower value
+        raises a ``ValueError``. Default: (0.30, 0.60). Pass None or
+        (0.0, 0.0) to disable the gate.
     ttol : float or None
         Relative displacement threshold for Delaunay rebuild. Default: 0.27.
     dptol : float or None
@@ -1633,8 +1627,8 @@ def triangulate(
         ``clip(LFS / 2, h_min, h_max)`` where ``LFS`` is the local feature
         size, the distance to the boundary plus the distance to the medial
         axis. The methods differ in how the medial axis is found:
-        ``'grid'`` uses the grid method of the 2012 port, ``'octree'`` uses the
-        octree leaf graph, and ``'vdt'`` uses the vector distance transform
+        ``'grid'`` uses the grid method of the original ADMESH (2012),
+        ``'octree'`` uses the octree leaf graph, and ``'vdt'`` uses the vector distance transform
         of Kang and Kubatko (2024, https://doi.org/10.5194/gmd-17-1603-2024)
         with corner pruning. All three share one grid spacing, ``h_max / 4``
         (enlarged to keep the grid under four million cells), and use
@@ -1662,7 +1656,8 @@ def triangulate(
         channels get interior nodes. ``h_max`` (or its default) is the upper
         size; the lower size is ``h_min`` (default ``h_max / 8``). The initial
         lattice has the spacing of the smallest size in the field. Off by
-        default (``None`` or ``False``). It applies only when no
+        default (``None`` or ``False``): elements then have the uniform size
+        ``h_max``. It applies only when no
         ``size_field``, ``user_contribs`` or ``medial_method`` is given.
         ``True`` with a user ``size_field`` is ignored with a
         ``UserWarning``. If the estimated grid or lattice is too large
@@ -1689,8 +1684,9 @@ def triangulate(
         nodes, and after the solve removes every free node within ``0.5 h`` of
         the boundary, so the boundary nodes are exactly the ring nodes. It
         needs a polygon (``Domain.pts`` or ``boundary_polygon``); without one
-        it behaves like ``'free'``. ``'free'`` uses per-edge seeds plus free
-        boundary projection. It warns with a ``UserWarning`` when triangles
+        it warns and behaves like ``'free'``. ``'free'`` moves the boundary
+        nodes during the solve and puts them back on the outline; corners of
+        the outline need not become nodes. It warns when triangles
         reach across a gap narrower than the elements, or when the mesh leaves
         much of the domain empty. ``'slide'`` is not implemented yet.
 
@@ -1702,11 +1698,12 @@ def triangulate(
     Raises
     ------
     ValueError
-        If ``simplify`` is not positive, the outer ring collapses below 3
-        vertices under ``simplify``, domain source cannot be resolved, quality
-        gates fail, or ``medial_method`` is not one of the values listed above.
+        If an argument is not valid, the domain source cannot be resolved, the
+        outer ring collapses below 3 vertices under ``simplify``, the elements
+        are too large for the domain, or the mesh does not reach
+        ``quality_gate``.
     RegistryError
-        If a registry mesh filename is given and registry access fails (no token,
+        If a registry mesh name is given and registry access fails (no token,
         invalid token, unknown name, API unavailable).
     """
     if simplify is not None:

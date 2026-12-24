@@ -1,11 +1,4 @@
-"""Batch triangulation over a process pool (issue #99, phase P2).
-
-Provides :func:`triangulate_batch` to run :func:`admesh.triangulate` over
-multiple domains in parallel on a process pool. Strictly additive API layer —
-no modifications to faithful-port :mod:`admesh._stages` modules.
-
-The pool is an execution detail; it must never change a mesh result.
-"""
+"""Triangulate several domains on a process pool."""
 
 from __future__ import annotations
 
@@ -50,7 +43,7 @@ def triangulate_batch(
     Parameters
     ----------
     domains : sequence
-        Sequence of Domain objects, file paths, or registry filenames — anything
+        Sequence of Domain objects, file paths, or registry mesh names — anything
         :func:`triangulate` accepts.
     n_jobs : int or None, optional
         Maximum number of worker processes. If None, defaults to
@@ -80,7 +73,7 @@ def triangulate_batch(
     permits unpicklable domains such as those with lambda SDF functions.
 
     For parallel execution (n_jobs > 1), domains with lambda or local-scope
-    SDF functions will raise TypeError. Use registry filenames, file paths,
+    SDF functions will raise TypeError. Use registry mesh names, file paths,
     or module-level SDF callables instead, or set n_jobs=1.
     """
     domains_list = list(domains)
@@ -108,7 +101,7 @@ def triangulate_batch(
                 f"Domain at index {i} is not picklable and cannot be sent to "
                 f"worker processes. Suggestions:\n"
                 f"  - Use a module-level SDF callable instead of a lambda\n"
-                f"  - Use a file path (.toml, .json, .14) or registry mesh filename\n"
+                f"  - Use a file path (.toml, .json, .14) or registry mesh name\n"
                 f"  - Set n_jobs=1 to run sequentially in-process"
             ) from e
 

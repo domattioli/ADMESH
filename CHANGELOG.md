@@ -7,9 +7,9 @@ All notable changes to this project will be documented in this file.
 ## [1.3.0] - 2026-12-24
 
 ### What you must do
-- **Old `.msh` files with depths.** `.msh` files now hold [depth](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#depth), positive down, like `fort.14` and CHILmesh. ADMESH 1.2.0 and earlier wrote elevation, the opposite sign. Read those files with `read_msh(path, z="elevation")`. `read_msh` warns about a file that does not say its sign. `Mesh.bathymetry` is still elevation, positive up.
+- **Old `.msh` files with depths.** `.msh` files now hold [depth](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#depth), positive down, like `fort.14` and CHILmesh. ADMESH 1.2.0 and earlier wrote elevation, the opposite sign. Read those files with `read_msh(path, z="elevation")`. Without the argument, `read_msh` reads depth and warns about a file that does not say its sign. `Mesh.bathymetry` is still elevation, positive up.
 - **Boundary sections to write again.** In 1.0.6, 1.1.0 and 1.2.0, `triangulate()` could write the boundary node numbers of the old mesh into the new one, usually when the new mesh was finer. This concerns domains from `Domain.from_mesh` or a registry name. Earlier releases were not checked. Nodes and triangles were right. Make such meshes again, and write their `fort.14` and `.msh` files again.
-- **Boundary code 0 for the coast.** `triangulate()` gives the outer coast ADCIRC code 0 (before: 1); islands keep code 1. Every ring repeats its first node as its last node. Segments declared in `Domain.bc_segments` do not change. Old files still load. [Convert](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#boundary-codes-of-generated-meshes) an old file if you add an open boundary to it, or use it with ADMESH+, adcircpy, pyschism, OCSMesh or SCHISM with WWM.
+- **Boundary code 0 for the coast.** ADCIRC defines 0 as mainland and 1 as island. `triangulate()` now gives the outer coast code 0 (before: 1); islands keep code 1. Every ring repeats its first node as its last node. Nodes and triangles do not change. Segments declared in `Domain.bc_segments` do not change. Old files still load. [Convert](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#files-from-admesh-120-and-earlier) an old file before you add an open boundary to it, or before you use it with ADMESH+, adcircpy, pyschism, OCSMesh or SCHISM with WWM.
 - **Code that must change.**
   - If it joins the last node of a segment to the first, for example with `np.roll`, drop the repeated node first.
   - Find open ocean with `segment.is_open`, not `bc_type == BoundaryType.OPEN`: code 0 is also the coast.
@@ -18,28 +18,28 @@ All notable changes to this project will be documented in this file.
 ### Changed behaviour
 - A mesh made from another mesh or from a `fort.14` file has the depths of its source, linear in each source triangle. Before, `fort.14` files of new meshes had depth 0 at every node.
 - `write_fort14` warns when `Mesh.bathymetry` is not set. The writers and `triangulate` warn about NaN or infinite depths.
-- `write_fort14` and `write_msh` write 10 decimals instead of 6. A mesh that names a node it does not have raises a `ValueError`.
+- `write_fort14` and `write_msh` write 10 decimals instead of 6. They raise a `ValueError` for a mesh that names a node it does not have.
 - `.msh` labels: a coast with code 0 is `land`, an island with code 1 `island_slip` (was `mainland`). Old labels are read as before. ADMESH 1.2.0 and earlier read a wrong code from the new labels.
 - `Domain.from_mesh(mesh).bc_segments` has code 0 on the coast and 1 on islands. `print(mesh)` calls them `LAND` and `ISLAND`.
 - `Domain.from_mesh`, `load_domain_from_fort14` and `write_msh` warn when they drop the data of weirs, pipes and periodic boundaries.
 - `triangulate` raises a `ValueError` for invalid sizes (also `h_max=0`), `initial_points`, `Domain.pfix` and `quality_gate`. It warns when `h_min` is above `h_max` or the bounding box does not hold the outline. `quality_gate=None` turns the gate off.
 - `boundary="free"` warns when triangles reach across a gap narrower than the elements, and when the mesh covers less than 75 % of the domain.
-- `boundary="fixed"` keeps every `Domain.pfix` point. The default quality gate can therefore raise where it passed before.
-- An `h_max` too large for the domain gives a coarse mesh with `boundary="fixed"`, a `ValueError` with `boundary="free"`.
-- `read_fort14` raises `Fort14ParseError` for NaN or infinite coordinates, an element that names a node twice, and a count that needs more than the memory (was `MemoryError`).
+- `boundary="fixed"` keeps every `Domain.pfix` point that lies in the domain. The default quality gate can therefore raise where it passed before.
+- An `h_max` too large for the domain gives a coarse mesh with `boundary="fixed"`, which the quality gate can refuse, and a `ValueError` with `boundary="free"`.
+- `read_fort14` raises `Fort14ParseError` for NaN or infinite coordinates, an element that names a node twice, and a count too large for the memory (was `MemoryError`).
 - `read_msh` refuses NaN and infinite x and y, warns about cells that it skips, and raises `GmshParseError` when a file has surface cells but no 3-node triangle.
 - `balance_valence_triangles` flips fewer edges: no flip lowers the smallest quality, adds a triangle with a quality below 0.3, or removes an edge of a boundary segment. `BalanceConfig(quality_gate=0.05)` gives the old gate; the default is now `None`.
-- Invalid sizes from `size_field` or `user_contribs` are replaced with a warning. In `compose_size_field` without `hmin` or `hmax` they become infinity ("no limit here"), not 1.0.
-- An invalid domain file raises a `ValueError` that names the ring. Registry transport failures raise the `RegistryError` types, and the registry token never follows a redirect.
+- Invalid sizes (NaN, infinite, zero or negative) from `size_field` or `user_contribs` are replaced by `h_max`, with a warning. Zero and negative sizes from `user_contribs` become `h_min` if you give one. In `compose_size_field` without `hmin` or `hmax` they become infinity ("no limit here"), not 1.0.
+- An invalid domain file raises a `ValueError` that names the ring. If the registry cannot be reached, a `RegistryUnavailableError` is raised. The registry token is never sent on to a redirect address.
 
 ### Added
 - `Domain.from_polygon(rings)` builds a domain from coordinates in memory: the outline first, then one ring per island.
 - `admesh.mesh_boundaries(nodes, elements)` returns the closed boundary rings of a triangle mesh with their ADCIRC codes.
-- `triangulate(gradation=0.1)` lets element sizes change by at most 0.1 over a distance of 1.
+- `triangulate(gradation=0.1)` lets element sizes change by at most 0.1 over a distance of 1. It acts on `size_field`, `user_contribs` and `medial_method`, and replaces the 0.2 that `channel_refine` and `background="octree"` use.
 - `BalanceConfig(relax=True)` also moves the nodes around a flipped edge, so more flips keep the quality. `triangulate(balance_valence=True)` applies it to the finished mesh.
 - `BoundaryType` names `OUTER_COAST` (0), `ISLAND_FREE_SLIP` (1), `ISLAND_NO_SLIP` (11) and `OUTER_COAST_NATURAL` (20). The old names stay.
-- `read_fort14` and `write_fort14` keep the data of weirs (IBTYPE 3, 13, 23, 4, 24, 64), pipes (5, 25) and periodic boundaries (94), in the new `BoundarySegment` fields `back_nodes`, `heights` and `coeffs`. NVEL counts the paired nodes of weirs and pipes again. A row that lacks a column gives a warning, and its segment keeps the node ids only.
-- The browser app can draw a domain with islands, mesh it, and download `fort.14`, `.msh` or JSON (#242).
+- `read_fort14` and `write_fort14` keep the data of weirs (IBTYPE 3, 13, 23, 4, 24, 64), pipes (5, 25) and periodic boundaries (94), in the new `BoundarySegment` fields `back_nodes`, `heights` and `coeffs`. NVEL includes the paired nodes of weirs and pipes. A row that lacks a column gives a warning, and its segment keeps the node ids only.
+- The browser app can draw a domain with islands, mesh it, and download the mesh as `fort.14` or `.msh`, or the domain as JSON (#242).
 - `admesh.description` builds a mesh and `fort.14` from a [JSON description](https://github.com/domattioli/ADMESH/blob/main/docs/domain-description.md) of a coastal shape (#241).
 - `admesh.viz.to_chilmesh` passes on depths and boundary segments. The `viz` extra accepts CHILmesh 2.
 
@@ -48,15 +48,17 @@ The mesh can differ from before for:
 - Builds with the C++ extension. They now give the mesh of builds without it (#247).
 - Domains at large coordinates such as UTM. Meshes lost nodes or overlapped, and free boundary nodes missed the outline. A distance function of your own must be accurate at such coordinates.
 - Domains with several separate parts. `Domain.from_mesh` keeps every part, and the bounding box covers every ring.
-- `size_field` or `user_contribs` finer than `h_max`. Elements were 1.5 to 2.9 times as large as asked for. A size that needs too much memory is raised with a warning.
-- `h_min` without `h_max`. It refined only the boundary.
-- `medial_method`. `"octree"` and `"vdt"` refine narrow channels that they missed. With `"vdt"`, channels narrower than 0.3 times `h_max` can still keep coarse spots.
-- `channel_refine=True`. With `boundary="free"` a disk of radius 1 with `h_max=0.2` has 88 nodes instead of 3699.
-- `build_h`. A grid spacing far below `hmax` needs more memory. With `curvature_scale`, channels 4 to 5 grid cells wide get elements 3 to 4 times smaller than the MATLAB formula gives ([porting notes](https://github.com/domattioli/ADMESH/blob/main/docs/PORTING_NOTES.md)).
-- `simplify`, `background="octree"` and `balance_valence_triangles`.
+- `size_field` or `user_contribs` finer than `h_max`. Elements were 1.5 to 2.9 times as large as asked for. If the smallest size needs too much memory, a larger one is used and a warning names both.
+- `h_min` without `h_max`. It refined only the boundary; now it is only a lower bound.
+- `medial_method`. `"octree"` and `"vdt"` refine narrow channels that they missed, and `"octree"` no longer refines wide round or square domains too much. `"vdt"` no longer depends on the unit of length. `"grid"` no longer refines the boundary of shapes without a medial axis, such as a disk. Without `h_max` all three work in any unit. With `"vdt"`, channels narrower than 0.3 times `h_max` can still keep coarse spots.
+- `channel_refine=True`. A shape without narrow channels or corners is no longer refined everywhere: with `boundary="free"` a disk of radius 1 with `h_max=0.2` has 88 nodes instead of 3699.
+- `build_h`. It limits the size gradient in the whole interior, not only near the boundary: a depth step in open water gives a gradual change of size and more nodes. It pads its grid by `hmax` on every side, so a grid spacing far below `hmax` needs more memory. With `curvature_scale`, channels 4 to 5 grid cells wide get elements 3 to 4 times smaller than the MATLAB formula gives ([porting notes](https://github.com/domattioli/ADMESH/blob/main/docs/PORTING_NOTES.md)).
+- `simplify`, slightly: the solver now works with the thinned rings too.
+- `background="octree"`. Points on the far edge of the box got the size of the first cell.
+- `balance_valence_triangles`. It refuses flips that it made before.
 
 ### Faster
-- `triangulate` is 1.65 to 2.5 times as fast on the WNAT test mesh (#216), and needs far less memory on large outlines. `ADMESH_ACCEL=0` runs the reference solver loop instead.
+- `triangulate` is 1.6 to 2.5 times as fast on the WNAT test mesh (#216), with the same result bit for bit, and needs far less memory on large outlines. `ADMESH_ACCEL=0` runs the reference solver loop instead.
 - `limit_gradient`, `channel_refine` and `background="octree"` are much faster when a small size lies in a large box.
 
 ### Fixed
@@ -64,7 +66,7 @@ The mesh can differ from before for:
 - `balance_valence_triangles` no longer returns clockwise, overlapping or duplicate triangles. An unused last node no longer raises `IndexError`.
 - Valence functions treat every node on the rim as a boundary node, also when no segment names it.
 - Boundary rings that touch at a single node no longer depend on the node numbering.
-- `simplify` larger than an island no longer fails. Islands behind a cape that it cuts off are dropped with a warning.
+- A `simplify` tolerance larger than an island no longer fails. Islands behind a cape that it cuts off are dropped with a warning.
 - `import admesh` works on a read-only file system. It raised `RuntimeError: cannot cache function '_solve_iter_nb'`.
 - `limit_gradient` no longer runs forever on NaN or infinity. Infinity means "no limit here"; NaN raises a `ValueError`.
 - `combine=np.maximum.reduce` works with `user_contribs`.

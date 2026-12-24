@@ -39,9 +39,9 @@ class BalanceConfig:
         (default) refuses every flip that would lower the smallest quality of
         the mesh (:func:`admesh.mesh_quality`) or add a triangle with a quality
         below 0.3, and no triangle below 0.05 is made in any case. A number is
-        used as it is, for the quality
-        ``4 sqrt(3) area / (sum of squared edges)``: 0.05 gives more nodes with
-        the ideal valence and some much worse triangles.
+        the smallest quality ``4 sqrt(3) area / (sum of squared edges)`` that a
+        new triangle may have. 0.05 gives more nodes with the ideal valence and
+        some much worse triangles.
     relax
         If true, the interior nodes around a flipped edge move so that the
         triangles there get a better shape, and the flip is judged after that.

@@ -1,11 +1,7 @@
 """Adaptive quadtree (octree) for multiscale background-grid size fields.
 
-Pure-NumPy struct-of-arrays implementation. Spec-029 — level-synchronous
-adaptive quadtree refinement with optional 2:1 balance constraint.
-
-This is an **additive-layer** module (not a faithful-port stage). It
-composes with ``SizeFieldFn`` oracles to build multiscale mesh size
-grids for background refinement.
+Pure-NumPy struct-of-arrays implementation: level-synchronous refinement with
+an optional 2:1 balance constraint. It takes ``SizeFieldFn`` oracles.
 """
 
 from __future__ import annotations

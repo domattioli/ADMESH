@@ -1,15 +1,7 @@
-"""Public boundary-type enum for the v1 Pythonic API surface.
+"""ADCIRC boundary codes.
 
-Defined in ``specs/001-pythonize-and-fort14-integration/data-model.md``
-under FR-022. The enum values are the ADCIRC ``IBTYPE`` codes for the
-v1-supported set; numeric round-trip preserves any other code via
-``BoundarySegment.bc_type: BoundaryType | int``.
-
-This module is **strictly additive** to the faithful-port surface. The
-existing ``admesh.boundary.BoundaryType`` (``OPEN`` / ``WALL``) lives in
-the faithful-port module and is untouched. The two enums share integer
-values (``OPEN == 0``, ``WALL == 1``), so callers can compare across
-them when they need to.
+``admesh.boundary.BoundaryType`` is a different enum, with the same numbers for
+``OPEN`` and ``WALL``.
 """
 
 from __future__ import annotations
