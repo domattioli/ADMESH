@@ -65,8 +65,9 @@
   <div class="wrap" style="padding-bottom:0">
     <h1>ADMESH — DistMesh demo <span class="badge">prototype</span></h1>
     <p>Watch the DistMesh solver relax a point cloud into a triangular mesh, iteration
-       by iteration. The frames come from the <code>admesh</code> package. h<sub>min</sub>,
-       h<sub>max</sub> and g apply only to "Compute in browser".</p>
+       by iteration. The stored frames come from the <code>admesh</code> package.
+       "Compute in browser" runs a shorter solver written for this page. h<sub>min</sub>,
+       h<sub>max</sub> and g apply only there; the seamount domain uses h<sub>min</sub> only.</p>
   </div>
 </header>
 
@@ -113,7 +114,7 @@
     <div style="align-self:flex-end">
       <button id="btn-compute" style="background:#5c6bc0;border-color:#5c6bc0;color:#fff;font-weight:600">Compute in browser</button>
       <button id="btn-stop" style="background:#ef5350;border-color:#ef5350;color:#fff;font-weight:600;display:none">Stop</button>
-      <span id="compute-status" style="display:block;font-size:.72rem;color:var(--muted);text-align:center;margin-top:.15rem">click to load Python (~8 MB)</span>
+      <span id="compute-status" style="display:block;font-size:.72rem;color:var(--muted);text-align:center;margin-top:.15rem">click to load Python, NumPy and SciPy (more than 8 MB)</span>
     </div>
   </div>
 

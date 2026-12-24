@@ -1,6 +1,6 @@
 # Porting notes
 
-Substitutions and behavior differences between the MATLAB source and this package. Each entry records one decision, in this form:
+Substitutions and behavior differences between the MATLAB source and this package. MATLAB paths are relative to `src/matlab/admesh_library/`, an archived copy of `01_ADMESH_Library`. Each entry records one decision, in this form:
 
 ```
 ## YYYY-MM-DD - <stage> - <title>
@@ -20,7 +20,7 @@ No MATLAB counterpart. `admesh._stages.octree_grid._build_tree_recursive` stops 
 
 ## 2026-04-26 - api - ring sorting by area (#11)
 
-`_derive_boundary_segments()` in `admesh/api.py` takes the ring with the largest area as the outer one, as MATLAB does. Before, it took the ring with the most nodes, which failed where an interior coastline has more nodes than the ocean boundary.
+`_derive_boundary_segments()` in `admesh/api.py` returns the rings by area, largest first, as MATLAB sorts them (`10_Distmesh_2d/createMeshStruct.m` line 274). The turning direction decides what a ring is: counterclockwise is a coast, clockwise an island. A mesh in several parts therefore has several coasts; MATLAB gives code 0 only to the largest ring. Before, the ring with the most nodes came first, which failed where an interior coastline has more nodes than the ocean boundary.
 
 ## 2026-04-26 - api - removed public functions (v0.2)
 
@@ -34,11 +34,11 @@ No MATLAB counterpart. `admesh._stages.octree_grid._build_tree_recursive` stops 
 
 ### Signed distance of polygon domains
 
-**Python**: `admesh._fast_sdf.fast_sdf(rings)`, or Shapely in `Domain.from_mesh`.
+**Python**: `admesh._fast_sdf.fast_sdf(rings)` takes the smallest distance to any ring edge and the sign from an even-odd ray cast. `Domain.from_mesh` uses Shapely for both.
 
-**Substitution**: replaces `inpolygon` and per-edge distance loops.
+**Substitution**: replaces `InPolygon` and the distance subroutine in `03_Distance_Function/SignedDistanceFunction.m`.
 
-**Behavior diff**: a point on the boundary has distance 0.
+**Behavior diff**: a point on the boundary has distance 0 up to rounding (2e-16 on a domain of size 1). By the even-odd rule a ring inside another one is a hole, and a ring beside it is another part.
 
 ### fort.14 I/O: node numbers and depth
 
@@ -70,7 +70,7 @@ A comment in `mesh.F` names the two coefficients of types 4, 24 and 64 in the ot
 
 **Python**: `admesh.size_field.compose_size_field(builtins, user_contribs, combine, hmin, hmax)`. The ported size terms (`builtins`) are always combined with `np.minimum.reduce`. The user contributions are then combined with the caller's `combine`.
 
-**Behavior diff**: invalid user contributions (NaN, ≤ 0, out of `[hmin, hmax]`) are clamped with a `UserWarning`.
+**Behavior diff**: user contributions outside `[hmin, hmax]` are clamped, NaN becomes `hmax` and values ≤ 0 become `hmin` (or `hmax` without `hmin`), with a `UserWarning`. If the limit is not given, an invalid value becomes infinity, so it has no effect under `np.minimum.reduce`.
 
 ---
 
@@ -95,7 +95,7 @@ No MATLAB counterpart: `MeshQuality.m` measures equilateral shape only, and so d
 - `xmin:delta:xmax` → `np.arange(xmin, xmax + 0.5*delta, delta)`. This can give one node more than MATLAB; see the entry "one grid node past the box".
 - `meshgrid(..., indexing="xy")` keeps the MATLAB layout with X along columns. `(X, Y)` align with `eval_sdf_grid` for the same box and spacing.
 
-**Tests**: `tests/test_background_grid.py` compares the unit square with `tests/fixtures/matlab/background_grid_unit_square.npz` at `atol=1e-10`. GNU Octave 8.4 made that file from the unmodified MATLAB source (`octave --no-gui scripts/export_matlab_fixtures.m`). The largest difference in X is 4.4e-16.
+**Tests**: `tests/test_background_grid.py::test_matlab_parity_unit_square` compares the unit square with `tests/fixtures/matlab/background_grid_unit_square.npz` at `atol=1e-10`. GNU Octave 8.4 made the data from the unmodified MATLAB source with the stage 02 block of `scripts/export_matlab_fixtures.m`, which writes a `.mat` file; `python scripts/mat_to_npz.py` converts it. The largest difference in X is 4.4e-16.
 
 ## 2026-06-13 - octree - adaptive background grid
 
@@ -109,7 +109,7 @@ No MATLAB counterpart. The quadtree follows Samet (1990). `background="uniform"`
 
 ## 2026-06-13 - inpaint_nans 1-D Laplacian column alignment (stage 13, #155)
 
-**MATLAB**: `01_ADMESH_Library/.../inpaint_nans.m` method 0, 1-D branch (lines 109–125), builds the `[1 -2 1]` second-difference operator with row/column/value triples in matching per-row order.
+**MATLAB**: `13_In_Paint_NaNs/inpaint_nans.m` method 0, 1-D branch (lines 139-149), builds the `[1 -2 1]` second-difference operator with row/column/value triples in matching per-row order.
 **Python**: `admesh._stages.inpaint._inpaint_nans_method_0`, `if m == 1 or n == 1` branch.
 **Behavior diff**: none since the fix. Before, the column indices were grouped by column while rows and values were interleaved per row. Any gap between NaN clusters then put the coefficients in the wrong columns. A linear ramp does not show the fault, because it lies in the null space of the operator.
 **Tests**: `tests/test_inpaint.py::test_inpaint_1d_noncontiguous_nans_regression`.
@@ -127,9 +127,9 @@ Each edit removes a dead Python local or import, or silences a lint rule. No num
 
 No MATLAB counterpart. `src/admesh/boundary_relax.py` and the `boundary` argument belong to the API layer. No `_stages/` module changed.
 
-- **`boundary="fixed"` (default)**: a 1D Persson-Strang relaxation along the arc length places nodes on each polygon ring (`Domain.pts`, or `boundary_polygon` on a faithful-port domain), with spacing from the size field. The original vertices stay. All ring nodes enter `pfix`, so the 2D solver never moves them. Then every free node with `|fd| < 0.5 h` is removed, the points are triangulated again with SciPy Delaunay (triangles whose centroid has `fd < 0` are kept, zero-area triangles on collinear ring runs are dropped, and ring nodes that qhull omits on hull edges are put back), and `fixmesh` runs. The boundary nodes of the output are exactly the ring nodes.
-- **Tolerance**: ring nodes are matched with a tolerance (`1e-9`, more at large coordinates), because the solver leaves about `1e-16` round-off on pinned nodes.
-- **`boundary="free"`**: the path before this change (per-edge `_seed_boundary_1d` seeds). It can leave slivers at the boundary, because its crowding guard only drops nodes within `1e-3 h0` of fixed points. Domains without a polygon ring always use it.
+- **`boundary="fixed"` (default)**: a 1D Persson-Strang relaxation along the arc length places nodes on each polygon ring (`Domain.pts`, or `boundary_polygon` on a faithful-port domain), with spacing from the size field. The original vertices stay. All ring nodes enter `pfix`, so the 2D solver never moves them. Then every free node with `|fd| < 0.5 h` is removed and the points are triangulated again: SciPy Delaunay without the zero-area triangles on collinear ring runs, with the ring nodes put back that qhull omits on hull edges. Every ring segment is then forced in as an edge (`src/admesh/_cdt.py`, #223), and the triangles inside the rings are kept. If a ring segment cannot be recovered, the triangles whose centroid has `fd < 0` are kept instead. `fixmesh` runs last. The boundary nodes of the output are exactly the ring nodes.
+- **Tolerance**: ring nodes are matched with a tolerance (`1e-9`, less on domains smaller than 1, more at large coordinates), because the solver leaves about `1e-16` round-off on pinned nodes.
+- **`boundary="free"`**: the path before this change (per-edge `_seed_boundary_1d` seeds). It can leave slivers at the boundary, because its crowding guard only drops nodes within `1e-3 h0` of fixed points. Domains without a polygon ring, such as those from `Domain.from_mesh`, always use it, with a `UserWarning`.
 - **`boundary="slide"`**: raises `ValueError`.
 - **Known limits**: polygon vertices closer together than `h` all stay as nodes. Hole rings come from `Domain.holes`, which the TOML, JSON and fort.14 loaders fill.
 
@@ -137,17 +137,17 @@ No MATLAB counterpart. `src/admesh/boundary_relax.py` and the `boundary` argumen
 
 **MATLAB**: `02_Create_Background_Grid/CreateBackgroundGrid.m` lines 42-45 @ 19b2eb9 take the bounding box of the points and move each side out by `hmax`.
 **Python**: `admesh._stages.mesh_size.build_h`.
-**Substitution**: none. `build_h` used `domain.bbox` without padding, which was a port defect.
+**Substitution**: none. `build_h` moves each side of the box out by `hmax`. Before the fix it used `domain.bbox` without padding, which was a port defect.
 **Behavior diff**: MATLAB pads the bounding box of the boundary points, and `build_h` pads `domain.bbox`, which the caller chooses. Before the fix, sizes at the edge of the box were wrong: at the end of a channel of length 1.06 and width 0.1 (`base=0.2`, `medial_scale=0.1`) the size was 0.2 and is now 0.026.
 **Impact**: the grid is larger by `2 * hmax` in each direction. With the default spacing `base / 4` that is 8 cells. A spacing far below `hmax` costs more: on a 2 by 1 domain with `hmax=2` and a spacing of 0.0025 the grid grew from 0.32 to 4.8 million cells, the peak memory from 38 to 557 MB. Callers of the medial axis stage outside `build_h` (`triangulate(medial_method="grid")`) keep their own box.
-**Tests**: `tests/test_mesh_size.py::test_build_h_gives_the_fine_size_at_the_edge_of_the_box` and `::test_build_h_samples_the_grid_of_the_matlab_driver`.
+**Tests**: `tests/test_mesh_size.py::test_build_h_gives_the_fine_size_at_the_edge_of_the_box` and `::test_build_h_samples_the_grid_of_the_matlab_driver`. The second one compares with `create_background_grid`, which `tests/test_background_grid.py` checks against MATLAB output.
 
 ## 2026-12-24 - mesh_size - `build_h` passes the signed distance to the solver
 
 **MATLAB**: `ADmeshRoutine.m` line 228 passes the signed distance `D`, negative inside, to `09_Mesh_Size/MeshSizeFunction.m`, and line 54 there passes it to `MeshSizeIterativeSolver(h0, D, hmax, hmin, g, delta)`. The C code updates a cell when `D <= 4*hmin`, which holds for every interior cell.
 **Python**: `admesh._stages.mesh_size.build_h`.
 **Substitution**: none. `build_h` passed `np.abs(D)`, which was a port defect. `solve_iter` itself is unchanged.
-**Behavior diff**: none since the fix. Before, the solver skipped every interior cell farther than `4*hmin` from the boundary, so a size jump in open water stayed. A depth step in a 3 by 2 basin (`base=0.2`, `g=0.2`) gave a size gradient of 4.3 on the solver grid and now gives 0.200003.
+**Behavior diff**: none since the fix. Before, the solver skipped every interior cell farther than `4*hmin` from the boundary, so a size jump in open water stayed. A depth step in a 3 by 2 basin (`base=0.2`, `g=0.2`) gave a size gradient of 4.3 on the solver grid and now gives 0.200003; the stopping rule of the solver allows 0.2004.
 **Impact**: sizes in the interior can get smaller, so meshes get the same number of nodes or more.
 **Tests**: `tests/test_mesh_size.py::test_build_h_limits_gradient_far_from_the_boundary`.
 
@@ -225,3 +225,16 @@ A smaller `grid_delta` narrows the range of widths that is affected.
 **Substitution**: an iterative solver replaces the direct one, because SciPy has no sparse least-squares factorization.
 **Behavior diff**: depths filled into a gap differ from the direct solution by up to 4e-6 for a gap of 10 by 10 cells and 1e-4 for 40 by 40 cells, on depths of 46 to 80. That is above the reference tolerance of this repository. With `atol=btol=1e-12` the last number is 5e-11.
 **Impact**: `build_h(bathymetry=...)` when the bathymetry has missing values on the grid. Too small to matter for element sizes.
+
+## 2026-04-24 - in_polygon - semantics of `inpolygon` (stage 12)
+
+**MATLAB**: `12_In_Polygon/` holds only the binary `InPolygon.mexmaci64`, without source.
+**Python**: `admesh._stages.in_polygon.in_polygon(xq, yq, xv, yv, on_tol=1e-12)`.
+**Substitution**: the port follows MATLAB's own `inpolygon`: `in` is true inside and on the boundary, `on` only on the boundary.
+**Behavior diff**: a point counts as on the boundary within `on_tol`. The binary was not compared.
+
+## 2026-04-24 - boundary - `EnforceBoundaryConditions` (stage 08)
+
+**MATLAB**: `08_Enforce_Boundary_Conditions/EnforceBoundaryConditions.m` and `create_polygon_structure.m`.
+**Python**: `admesh._stages.boundary.enforce_boundary_conditions` and `create_polygon_structure`.
+**Behavior diff**: integer indices in `IB` are row-major (C order) in Python and column-major in MATLAB. Pass a boolean mask to avoid the difference.

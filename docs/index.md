@@ -7,7 +7,8 @@ Conroy, Kubatko and West ([2012](#citing)).
 ADMESH takes a 2D domain and returns a triangular mesh. The domain can be a
 polygon ring (or rings with holes), an ADCIRC `fort.14` file, or a registry id.
 
-- The 13 stage modules port the MATLAB library function by function.
+- The 13 stage modules are ports of the MATLAB library. The
+  [porting notes](PORTING_NOTES.md) list the differences.
 - The package reads and writes ADCIRC `fort.14` and Gmsh 2.2 ASCII `.msh`.
   Loaders build a `Domain` from TOML, JSON or `fort.14` files.
 - `triangulate_batch` meshes several domains in parallel worker processes.
@@ -46,7 +47,8 @@ The [Quickstart](quickstart.md) has more examples.
 | [`Mesh`](api/types.md), [`Domain`](api/types.md), [`BoundarySegment`](api/types.md), [`BoundaryType`](api/types.md) | dataclasses | Core data types |
 | [`read_fort14` / `write_fort14`](api/io.md) | `Mesh` / file | ADCIRC `fort.14` round-trip |
 | [`compose_size_field`](api/size_field.md) | `SizeFieldFn` | Combine multiple size-field contributions |
-| [`mesh_quality`, `right_iso_quality`](api/quality.md) | float, float, array | Per-element quality metrics |
+| [`mesh_quality`](api/quality.md) | float, float, array | Lowest, mean and per-element equilateral quality |
+| [`right_iso_quality`](api/quality.md) | float | Right-isosceles score of the mesh |
 | [`load_domain_from_fort14`, `..._json`, `..._toml`, `..._registry`](api/loaders.md) | `Domain` | Build a `Domain` from a file or the registry |
 | [`balance_valence_triangles`](api/valence.md) | `BalanceResult` | Edge-flip pass to balance node valence |
 

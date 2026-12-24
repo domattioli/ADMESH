@@ -14,6 +14,8 @@ mesh = admesh.triangulate("my_domain.json", h_max=0.1)
 mesh = admesh.triangulate("existing_mesh.14", h_max=0.05)
 ```
 
+A name that ends in `.14`, has no folder and is not a local file is looked up in the registry. A mistyped file name therefore gives a registry error.
+
 ### Use coordinates in memory
 
 ```python
@@ -52,9 +54,9 @@ File `domain.toml`:
 
 ```toml
 [domain]
-name = "BaranjaHill"
-description = "NOAA HSOFS Atlantic Hurricane Surge Model domain"
-bbox = [-85.0, 20.0, -60.0, 40.0]
+name = "example"
+description = "Rectangle with one island"
+bbox = [-85.0, 20.0, -60.0, 40.0]  # optional, computed from the rings; must hold the whole outline
 
 # Outer boundary ring (required)
 [[domain.rings]]
@@ -81,7 +83,7 @@ coords = [[-85.0, 20.0], [-60.0, 40.0]]
 # Metadata (optional)
 [metadata]
 version = "1"
-contributed_by = "NOAA"
+contributed_by = "Your name"
 license = "CC-BY-4.0"
 source_url = "https://example.org/your-domain-source"
 ```
@@ -94,7 +96,7 @@ domain = admesh.load_domain_from_toml("domain.toml")
 
 ### JSON Format
 
-The structure matches TOML, without the metadata section.
+JSON holds the same fields at the top level. Each ring is a list of points, and there is no metadata section.
 
 File `domain.json`:
 
@@ -127,7 +129,7 @@ coarse_mesh = admesh.triangulate(domain, h_max=0.5)
 fine_mesh = admesh.triangulate(domain, h_max=0.02)
 ```
 
-The rings come from the edges of the mesh, not from the boundary lists in the file. The ring with the largest area is the outer boundary, and every other ring is an island.
+The rings come from the edges of the mesh, not from the boundary lists in the file. A ring inside another one is an island. A mesh in several separate parts keeps all its parts.
 
 A domain cannot hold weirs, pipes and periodic boundaries. The loader warns when the file has their data (paired nodes, heights, coefficients), because a mesh generated from the domain lacks it. `read_fort14` and `write_fort14` keep it.
 
@@ -162,7 +164,7 @@ print(meta["name"], meta["sha256"])
 
 - Coordinates are (x, y) pairs, typically longitude/latitude for geographic domains.
 - Node indices are 0-based.
-- The bounding box is (xmin, ymin, xmax, ymax).
+- The bounding box is (xmin, ymin, xmax, ymax). The default `h_max` is its diagonal divided by 20.
 - The signed distance is negative inside the domain, positive outside and zero on the boundary.
 - [Fixed points](PFIX_CONTRACT.md) are optional.
 
@@ -194,9 +196,11 @@ except admesh.registry.RegistryUnavailableError:
     print("Registry API unavailable")
 ```
 
-## Migration from admesh.domains
+`triangulate()` raises `ValueError` when a TOML or JSON file is missing.
 
-The built-in test domains stay available:
+## Built-in test domains
+
+`admesh.domains` holds test shapes as signed distance functions. They have no ring, so `triangulate` warns and uses a free boundary:
 
 ```python
 import admesh.domains

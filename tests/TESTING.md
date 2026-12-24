@@ -15,10 +15,10 @@ pytest -q
 # All tests, as in .github/workflows/tests-slow.yml
 pytest -q -o "addopts=-ra"
 
-# Coverage report (the artifact in output/coverage.json)
+# Coverage report, also written to coverage.json
 pytest --cov=admesh --cov-report=json --cov-report=term-missing -q
 
-# Slowest 10 tests (the artifact in output/durations.txt)
+# Slowest 10 tests
 pytest --durations=10 -q
 
 # Single file or test
@@ -38,15 +38,16 @@ are missing.
 ## Fixtures
 
 - `tests/fixtures/fort14/`: `fort.14` files; sources are in its `README.md`.
-- `tests/fixtures/matlab/`: reference output of the MATLAB source. Only
-  `background_grid_unit_square.npz` is committed.
+- `tests/fixtures/matlab/`: MATLAB output for the background grid, the only
+  MATLAB fixture that is committed. The exporter writes the other stages to
+  `tests/fixtures/<stage>/`.
 - `tests/fixtures/octree/` and `tests/fixtures/meshes/`: reference data for the
   octree tests, and a `fort.14` mesh.
 
 To make the MATLAB fixtures again, run in MATLAB:
 
 ```matlab
-addpath(genpath('/path/to/QuADMesh-MATLAB/01_ADMESH_Library'))
+addpath(genpath('/path/to/ADMESH/src/matlab/admesh_library'))
 cd /path/to/ADMESH
 run('scripts/export_matlab_fixtures.m')  % writes .mat files
 ```

@@ -33,12 +33,12 @@ src = admesh.read_fort14("examples/coast.14")
 src.to_fort14("examples/coast_out.14")
 
 roundtripped = admesh.read_fort14("examples/coast_out.14")
-assert src.equals(roundtripped, atol=1e-6)
+assert src.equals(roundtripped)
 ```
 
 ADMESH writes coordinates and depths with 10 decimals. `Mesh.equals` compares
-them with `atol=1e-10` by default, and compares connectivity and boundary nodes
-exactly. For malformed input, `Fort14ParseError` carries
+them with `atol=1e-10` by default, and compares connectivity, boundary codes and
+boundary nodes exactly. For malformed input, `Fort14ParseError` carries
 `line_no / expected / actual`.
 
 Weirs, pipes and periodic boundaries keep their data: `BoundarySegment` has
@@ -54,8 +54,9 @@ domain = admesh.Domain.from_mesh(src)
 fresh = admesh.triangulate(domain, h_max=200.0)
 ```
 
-This prints a warning: the new outline follows the old one only to within about
-one element.
+This prints a warning: such a domain has no outline ring, so `triangulate` uses a
+free boundary, which can cut corners. To keep every vertex of the old boundary,
+use `load_domain_from_fort14`.
 
 `Domain.from_mesh` takes the outer boundary ring of every separate part of the
 mesh and any interior holes. The new mesh gets its depths from the source mesh,
@@ -151,7 +152,7 @@ print(f"Interior valence after: mean={result.stats_after.mean_val:.2f}")
 No flip lowers the smallest quality of the mesh or adds a triangle with a quality below 0.3. With
 `BalanceConfig(relax=True)` the nodes around a flipped edge move as well, which
 allows more flips; boundary nodes stay in place. `triangulate(...,
-balance_valence=True)` does the same to the mesh it has just made.
+balance_valence=True)` does this with `relax=True` on the mesh it has just made.
 
 See [`BalanceConfig`](api/valence.md) for tuning the target.
 

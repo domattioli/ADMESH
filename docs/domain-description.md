@@ -121,7 +121,13 @@ import admesh
 from admesh.description import compile_description
 
 compiled = compile_description(data)
-mesh = admesh.triangulate(compiled.domain, h_max=compiled.h_max, boundary="free")
+mesh = admesh.triangulate(
+    compiled.domain,
+    h_max=compiled.h_max,
+    h_min=compiled.h_min,
+    channel_refine=compiled.h_min is not None,  # shrink edges in narrow water
+    balance_valence=True,
+)
 ```
 
 ## How a provider plugs in
@@ -142,6 +148,7 @@ print(data)  # look at it before you mesh it
 mesh = mesh_from_description(data)
 ```
 
+- It returns the description, not the mesh. Check the sizes that the model chose before you mesh it.
 - `description_from_text` checks each answer. It sends a bad answer back with the errors, up to `max_attempts` calls (3 by default, 5 at most). After that it raises `DescriptionError`.
 - There is no default provider. A call without one raises an error.
 - An error inside the provider, such as a lost connection, is passed on and not retried.

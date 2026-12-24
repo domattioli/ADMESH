@@ -8,7 +8,7 @@ and uses only the standard library.
 | Variable | Use |
 |---|---|
 | `VALENCE_TOKEN` | Required. Sent as a bearer token. Never logged or echoed. Tokens expire after one year. |
-| `VALENCE_API_URL` | Optional base URL override. |
+| `VALENCE_API_URL` | Optional base URL override. Must be `https://`; `http://` works only for localhost and 127.0.0.1. Otherwise `RegistryError`. |
 
 ## Requests
 
@@ -28,7 +28,7 @@ The payload must match `sha256`, or the mesh is rejected.
 | No token | `RegistryAuthError` ("Valence registry needs a token"), raised before any network call |
 | 401 | `RegistryAuthError` (token invalid or expired) |
 | 404 | `RegistryNotFoundError` (also a `ValueError`) |
-| 429, 5xx, no URL, connection failure, timeout | `RegistryUnavailableError` ("Valence registry API unavailable") |
-| Hash mismatch | `RegistryIntegrityError` |
+| 429, 5xx, connection failure, timeout | `RegistryUnavailableError` ("Valence registry API unavailable") |
+| Hash mismatch, malformed answer | `RegistryIntegrityError` |
 
 All inherit from `RegistryError`.

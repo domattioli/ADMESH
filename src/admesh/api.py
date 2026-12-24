@@ -1238,8 +1238,7 @@ def _fixed_boundary_postpass(
 ) -> tuple[np.ndarray, np.ndarray]:
     """API-layer cleanup for ``boundary="fixed"`` (not a MATLAB port).
 
-    Removes free nodes with ``|fd| < 0.1 h0`` that lie within ``0.5 h`` of a
-    fixed ring node, re-triangulates (Delaunay, then every ring segment is
+    Removes free nodes with ``|fd| < 0.5 h``, re-triangulates (Delaunay, then every ring segment is
     forced in as an edge and regions are classified inside or outside, #223)
     and reuses the solver cleanup (``_boundary_cleanup`` + ``fixmesh``).
     Without ``rings``, or when a ring segment cannot be recovered, the
@@ -1651,9 +1650,10 @@ def triangulate(
         ``ValueError``.  Default None keeps every vertex and warns when the
         shortest ring edge is under ``0.25 h``.
     channel_refine : bool or None
-        Build a channel-aware size field (``build_h`` with medial-axis and
-        curvature terms, then ``limit_gradient`` with g=0.2) so narrow
-        channels get interior nodes. ``h_max`` (or its default) is the upper
+        Build a channel-aware size field (a medial-axis term, then a gradient
+        limit of 0.2) so narrow channels get interior nodes. With
+        ``boundary='free'``, ``background='octree'`` or a domain without a
+        polygon, ``build_h`` adds a curvature term. ``h_max`` (or its default) is the upper
         size; the lower size is ``h_min`` (default ``h_max / 8``). The initial
         lattice has the spacing of the smallest size in the field. Off by
         default (``None`` or ``False``): elements then have the uniform size
