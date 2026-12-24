@@ -140,4 +140,5 @@ def test_same_mesh_as_port_enpac(pinned, force_step):
     dom = load_domain_from_json(str(ENPAC))
     pfix = np.vstack([dom.pts, *(dom.holes or ())]) if pinned else None
     args = (dom.sdf, lambda p: np.full(len(p), 1.0), 1.0, dom.bbox, pfix)
-    _assert_same(port.distmesh2d(*args), accel.distmesh2d(*args))
+    kw = {"niter": 60}  # enough for several retriangulations
+    _assert_same(port.distmesh2d(*args, **kw), accel.distmesh2d(*args, **kw))
