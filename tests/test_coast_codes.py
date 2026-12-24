@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import json
 import re
 from itertools import pairwise
 from pathlib import Path
@@ -21,6 +22,7 @@ from admesh import BoundarySegment, BoundaryType, Domain, Mesh, api
 from admesh import _registry_client as registry_client
 from admesh.loaders import _domain_from_polygon
 from admesh.registry import load_domain_from_registry
+from admesh.valence import balance_valence_triangles
 
 SQUARE = np.array([[0, 0], [10, 0], [10, 10], [0, 10]], dtype=float)
 ISLAND = np.array([[4, 4], [4, 6], [6, 6], [6, 4]], dtype=float)
@@ -218,13 +220,75 @@ def _with_unusable_declared_ids(tmp_path, monkeypatch) -> Mesh:
     return admesh.triangulate(domain, h_max=1.0, max_iter=60, seed=0, quality_gate=(0.0, 0.0))
 
 
-@pytest.mark.parametrize(
-    "make", [_from_fort14, _from_mesh, _from_registry, _from_gmsh, _with_unusable_declared_ids]
-)
-def test_every_path_writes_closed_rings(make, tmp_path, monkeypatch) -> None:
-    make(tmp_path, monkeypatch).to_fort14(tmp_path / "out.14")
+def _from_mesh_free(tmp_path, monkeypatch) -> Mesh:
+    return admesh.triangulate(
+        Domain.from_mesh(_bay()), h_max=0.7, max_iter=60, seed=0, boundary="free", quality_gate=(0.0, 0.0)
+    )
 
+
+def _from_polygon_file(tmp_path, monkeypatch) -> Mesh:
+    path = tmp_path / "bay.json"
+    path.write_text(json.dumps({"rings": [SQUARE.tolist(), ISLAND.tolist()]}))
+    return admesh.triangulate(path, h_max=1.0, max_iter=60, seed=0, quality_gate=(0.0, 0.0))
+
+
+def _with_channel_refine(tmp_path, monkeypatch) -> Mesh:
+    return _bay(channel_refine=True)
+
+
+def _with_channel_refine_free(tmp_path, monkeypatch) -> Mesh:
+    return _bay(channel_refine=True, boundary="free")
+
+
+def _with_size_field(tmp_path, monkeypatch) -> Mesh:
+    return _bay(size_field=lambda p: 0.6 + 0.04 * p[:, 0])
+
+
+def _balanced(tmp_path, monkeypatch) -> Mesh:
+    return balance_valence_triangles(_bay()).mesh
+
+
+def _from_batch(tmp_path, monkeypatch) -> Mesh:
+    path = tmp_path / "source.14"
+    _bay().to_fort14(path)
+    options = {"h_max": 0.7, "max_iter": 60, "seed": 0, "quality_gate": (0.0, 0.0)}
+    return admesh.triangulate_batch([path, path], n_jobs=2, **options)[1]
+
+
+WAYS = [
+    _from_fort14,
+    _from_mesh,
+    _from_mesh_free,
+    _from_registry,
+    _from_polygon_file,
+    _from_gmsh,
+    _from_batch,
+    _with_channel_refine,
+    _with_channel_refine_free,
+    _with_size_field,
+    _with_unusable_declared_ids,
+    _balanced,
+]
+
+
+@pytest.mark.parametrize("make", WAYS)
+def test_every_path_writes_closed_rings(make, tmp_path, monkeypatch) -> None:
+    mesh = make(tmp_path, monkeypatch)
+    assert _codes(mesh) == [0, 1]
+
+    mesh.to_fort14(tmp_path / "out.14")
     assert _codes(admesh.read_fort14(tmp_path / "out.14")) == [0, 1]
+
+
+@pytest.mark.parametrize("make", WAYS)
+def test_the_code_of_the_ring_walk_never_reaches_a_mesh(make, tmp_path, monkeypatch) -> None:
+    """``_derive_boundary_segments`` gives every ring one code; no mesh may show it."""
+    walk = api._derive_boundary_segments
+    monkeypatch.setattr(
+        api, "_derive_boundary_segments", lambda *args: walk(*args, default_bc=BoundaryType.MAINLAND_FLUX)
+    )
+
+    assert _codes(make(tmp_path, monkeypatch)) == [0, 1]
 
 
 def test_segments_declared_by_the_caller_are_not_relabelled_or_closed() -> None:
