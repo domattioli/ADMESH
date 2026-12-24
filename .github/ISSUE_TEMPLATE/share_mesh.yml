@@ -1,12 +1,12 @@
 name: Share a mesh
-description: Give an ADCIRC fort.14 mesh to the open test collection
+description: Give a mesh to Valence, a collection for testing mesh tools
 title: "Mesh: "
 body:
   - type: textarea
     id: file
     attributes:
       label: Mesh file
-      description: Drag the .14 file in as a .zip, or paste a download link. Remove anything confidential from its title line.
+      description: Drag the file in as a .zip, or paste a download link. An ADCIRC fort.14 file is best; name any other format. Remove anything confidential from the title line first.
     validations:
       required: true
   - type: dropdown
