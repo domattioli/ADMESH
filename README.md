@@ -2,6 +2,8 @@
   <img src="https://raw.githubusercontent.com/domattioli/ADMESH/main/docs/assets/hero/admesh_delbay_hero.gif" alt="Animation of a Delaware Bay mesh in three stages: starting points, truss relaxation as in DistMesh, then Laplacian smoothing, which is not part of the package. Element color tracks quality from magenta (poor) to cyan (equilateral)." width="100%">
 </h1>
 
+<p align="center"><sub>The last stage of the animation, Laplacian smoothing, is not part of the package.</sub></p>
+
 <p align="center">
   <strong>An ADvanced, automatic unstructured MESH generator for 2D shallow-water models</strong>
 </p>
@@ -110,7 +112,7 @@ Numba kernels cut the Western North Atlantic benchmark from 1257.5 s (v0.2.1) to
 
 ## Status & Roadmap
 
-Current release: 1.3.0 (2026-12-24); see [CHANGELOG](CHANGELOG.md). The public API (`admesh.__all__`) is fixed for 1.x. The `admesh.<stage>` compatibility modules stay through 1.x and are removed no earlier than 2.0.
+Current release: 1.3.0 (2026-12-24); see [CHANGELOG](CHANGELOG.md). The names in the public API (`admesh.__all__`) stay for 1.x; the changelog lists every change in behaviour. The `admesh.<stage>` compatibility modules stay through 1.x and are removed no earlier than 2.0.
 
 - **Now:** 1D–2D constraint extraction ([#186](https://github.com/domattioli/ADMESH/issues/186)).
 - **Next:** single-mesh parallel speed-up ([#216](https://github.com/domattioli/ADMESH/issues/216), [#218](https://github.com/domattioli/ADMESH/issues/218)).

@@ -58,7 +58,7 @@ guarantee on internal signatures.
 
 ## Project state
 
-- Current release 1.3.0 (2026-12-24); see the [changelog](https://github.com/domattioli/ADMESH/blob/main/CHANGELOG.md). The public API is fixed for 1.x.
+- Current release 1.3.0 (2026-12-24); see the [changelog](https://github.com/domattioli/ADMESH/blob/main/CHANGELOG.md). The names in the public API stay for 1.x; the changelog lists every change in behaviour.
 - License: Apache-2.0.
 - Source: [github.com/domattioli/ADMESH](https://github.com/domattioli/ADMESH).
 
