@@ -29,12 +29,12 @@ These fixes change some meshes. Each one has a named cause below.
 - `medial_method="octree"`. The default `triangulate()` path does not use it.
 - Calls with a `size_field` or `user_contribs` finer than `h_max`, with `h_min` but no `h_max`, or with `medial_method` but no `h_max`.
 - Meshes made with `build_h`, which includes `triangulate(channel_refine=True, boundary="free")`, and `triangulate(medial_method="grid")` on shapes without a medial axis, such as a disk.
-- `triangulate(channel_refine=True, boundary="free")` starts from the smallest size in its field instead of always `h_max / 8`. A shape without narrow channels or corners is no longer refined everywhere: a disk of radius 1 with `h_max=0.2` has 88 nodes, as without `channel_refine`, instead of 3699. Channels are still resolved: a 2 x 0.15 rectangle with `h_max=0.2` has 275 nodes instead of 437. Corners are still refined too. `boundary="fixed"` changes only for domains without a polygon outline.
+- `triangulate(channel_refine=True, boundary="free")` starts from the smallest size in its field instead of always `h_max / 8`. A shape without narrow channels or corners is no longer refined everywhere: a disk of radius 1 with `h_max=0.2` has 88 nodes, as without `channel_refine`, instead of 3699. Channels are still resolved: a 2 x 0.15 rectangle with `h_max=0.2` has 275 nodes instead of 437. Corners are still refined too. `boundary="fixed"` changes only for domains without a polygon outline and with `background="octree"`.
 - Meshes made from a mesh in several parts.
 - Meshes changed by `balance_valence_triangles`.
 
 ### Faster
-- #216: The new solver loop is faster and gives the mesh of the reference loop, bit for bit. Whole calls against the state before, one thread:
+- #216: The solver loop and the placement of boundary nodes are faster. Both give the same result as before, bit for bit. Whole calls against the state before, one thread:
   - WNAT test mesh (`h_max=0.5`), `boundary="fixed"`: 7.6 to 4.6 s with the C++ extension (1.65x), 10.2 to 4.7 s without it (2.2x). `boundary="free"`: 2.5x and 2.1x. So the goal of #216, twice as fast on WNAT, is met except for `"fixed"` with the extension.
   - ENPAC outline (10,365 vertices, `h_max=1`), `boundary="fixed"`: 14.2 to 2.5 s, and 9.4 to 0.25 GB of memory.
   - Domains of a few hundred nodes take between the same time and 1.7x less.
