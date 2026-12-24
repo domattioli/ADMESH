@@ -202,7 +202,9 @@ def build_h(
     grid_delta : float or None
         Sampling resolution for the intermediate grid. Defaults to
         ``base / 4`` — fine enough that the interpolant is smooth at
-        target mesh scale.
+        target mesh scale. The grid covers ``domain.bbox`` plus
+        ``hmax`` on every side, so a ``grid_delta`` far below ``hmax``
+        costs memory outside the domain too.
     curvature_scale : float or None
         If set, reduces ``h`` near boundaries of high curvature:
         ``h_curv = 1 / (|κ| + 1/hmax)``, scaled so the max reduction
@@ -272,7 +274,12 @@ def build_h(
     hmin = float(hmin) if hmin is not None else base / 8.0
     hmax = float(hmax) if hmax is not None else base
 
-    X, Y, D = eval_sdf_grid(domain.fd, domain.bbox, delta)
+    # MATLAB: CreateBackgroundGrid.m lines 42-45 pad every side by ``hmax``.
+    # The solver never updates the outermost cells, so without the padding the
+    # cells on the domain boundary would keep their unlimited size.
+    xmin, ymin, xmax, ymax = domain.bbox
+    padded = (xmin - hmax, ymin - hmax, xmax + hmax, ymax + hmax)
+    X, Y, D = eval_sdf_grid(domain.fd, padded, delta)
     h = np.full_like(D, base)
 
     if curvature_scale is not None:

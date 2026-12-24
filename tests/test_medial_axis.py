@@ -76,7 +76,7 @@ def test_disk_without_a_medial_axis_is_not_refined() -> None:
     ``MedialAxisFunction.m`` line 85 then gives ``h = hmax``. A unit disk is
     wide everywhere, so the medial term must not change its mesh.
     """
-    X, Y, D = eval_sdf_grid(domains.UNIT_DISK.fd, domains.UNIT_DISK.bbox, 0.05)
+    _, _, D = eval_sdf_grid(domains.UNIT_DISK.fd, domains.UNIT_DISK.bbox, 0.05)
     assert not medial_axis_mask(D, 0.05).any()
     h = apply_medial_axis(
         np.full_like(D, 0.2), D, 0.05, R=2.0, hmax=0.2, hmin=0.025

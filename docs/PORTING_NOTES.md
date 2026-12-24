@@ -192,3 +192,12 @@ Lint cleanup in three locked stages. Each edit removes a dead Python local or im
 - **Lessons.**
   - Never compare solver output to pinned input with `==`. The solver leaves about `1e-16` round-off on pinned nodes. The first fixed-mode post-pass used `d_ring == 0.0` and dropped 3 to 4 ring nodes per mesh. Match pinned nodes with a tolerance (`1e-9` here).
   - Do not add a function-local `import warnings` inside `triangulate`. It shadows the module import for the whole function body and raises `UnboundLocalError` on an earlier `warnings.warn` call.
+
+## 2026-12-24 - mesh_size - `build_h` pads the background grid by `hmax`
+
+**MATLAB**: `02_Create_Background_Grid/CreateBackgroundGrid.m` lines 42-45 @ 19b2eb9 take the bounding box of the points and move each side out by `hmax`.
+**Python**: `admesh._stages.mesh_size.build_h`.
+**Substitution**: none. `build_h` used `domain.bbox` without padding, which was a port defect. It now moves each side out by `hmax`.
+**Behavior diff**: before the fix, the outermost grid lines lay on the domain boundary. The solver never updates the outermost cells, the curvature and medial axis terms use one-sided differences there, and a point past the last grid line got `hmax`. In a channel of length 1.06 and width 0.1 (`base=0.2`, `medial_scale=0.1`) the size at the end was 0.2, and 0.025 a little further in. It is now 0.026 at the end. The grid box differs from MATLAB in one respect: MATLAB pads the bounding box of the boundary points, and `build_h` pads `domain.bbox`, which the caller chooses.
+**Impact**: every size field made by `build_h` with at least one active term changes near the edge of the box, and so do its meshes. The grid is larger by `2 * hmax` in each direction. Callers of the medial axis stage outside `build_h` (`triangulate(medial_method="grid")`) keep their own box.
+**Tests**: `tests/test_mesh_size.py::test_build_h_gives_the_fine_size_at_the_edge_of_the_box` and `::test_build_h_samples_the_grid_of_the_matlab_driver`. The second one compares with `create_background_grid`, which `tests/test_background_grid.py` checks against a MATLAB file.

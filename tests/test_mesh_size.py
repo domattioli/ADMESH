@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from admesh import domains
+from admesh._stages.background_grid import create_background_grid
 from admesh.mesh_size import _HAVE_NUMBA, build_h, solve_iter
 from admesh.quality import mesh_quality
 from admesh.routine import triangulate
@@ -320,3 +321,25 @@ def test_build_h_gives_the_fine_size_at_the_edge_of_the_box() -> None:
         [0.5, -0.01], [0.5, 0.11], [-0.01, 0.05],  # outside the other sides
     ])
     assert fh(at_the_end).max() < 2.0 * middle
+
+
+def test_build_h_samples_the_grid_of_the_matlab_driver() -> None:
+    """``build_h`` uses the grid of ``CreateBackgroundGrid.m``.
+
+    ``tests/test_background_grid.py`` checks that grid against a MATLAB file.
+    """
+    dom = _rect_domain(1.0, 0.7)
+    sampled = []
+
+    def fd(p: np.ndarray) -> np.ndarray:
+        sampled.append(np.array(p))
+        return dom.fd(p)
+
+    spy = domains.Domain(
+        name="spy", fd=fd, bbox=dom.bbox, fixed_points=dom.fixed_points
+    )
+    build_h(spy, base=0.2, hmax=0.3, grid_delta=0.05, medial_scale=0.1)
+    grid = create_background_grid(dom, h0=0.05, padding=0.3)
+    np.testing.assert_array_equal(
+        sampled[0], np.column_stack([grid.X.ravel(), grid.Y.ravel()])
+    )

@@ -90,8 +90,7 @@ def test_default_triangulate_uses_neither_build_h_nor_the_grid_medial_axis(
     monkeypatch, boundary
 ):
     """Changes to those two parts cannot change a mesh made with defaults."""
-    import admesh._stages.medial_axis as medial_axis
-    import admesh._stages.mesh_size as mesh_size
+    from admesh._stages import medial_axis, mesh_size
 
     def forbidden(*args, **kwargs):
         raise AssertionError("must not run by default")
