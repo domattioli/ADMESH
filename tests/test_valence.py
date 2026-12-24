@@ -5,8 +5,13 @@ Issue #27: balance node valence via edge flipping.
 
 from __future__ import annotations
 
-import numpy as np
+import re
+from pathlib import Path
 
+import numpy as np
+import pytest
+
+import admesh
 from admesh.api import BoundarySegment, Mesh
 from admesh.boundary_types import BoundaryType
 from admesh.valence import (
@@ -188,6 +193,110 @@ class TestBalanceValenceTriangles:
         result = balance_valence_triangles(mesh)
         assert result.mesh.quality is not None
         assert len(result.mesh.quality) == mesh.n_elements
+
+
+# ---------------------------------------------------------------------------
+# Structural validity of the balanced mesh
+# ---------------------------------------------------------------------------
+
+def _signed_areas(mesh: Mesh) -> np.ndarray:
+    """Signed triangle areas; positive means counter-clockwise."""
+    p = mesh.nodes[mesh.elements]
+    u, v = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]
+    return 0.5 * (u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
+
+
+def _edge_counts(mesh: Mesh) -> dict[tuple[int, int], int]:
+    """Number of triangles on each undirected edge."""
+    t = mesh.elements
+    e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+    edges, counts = np.unique(e, axis=0, return_counts=True)
+    return {(int(a), int(b)): int(c) for (a, b), c in zip(edges, counts)}
+
+
+def _assert_same_region(before: Mesh, after: Mesh) -> None:
+    """The triangles of *after* tile the region of *before* without overlap."""
+    rim = {e for e, c in _edge_counts(before).items() if c == 1}
+    counts = _edge_counts(after)
+    assert max(counts.values()) <= 2
+    assert {e for e, c in counts.items() if c == 1} == rim
+    assert np.abs(_signed_areas(after)).sum() == pytest.approx(
+        np.abs(_signed_areas(before)).sum(), rel=1e-12
+    )
+
+
+def _make_valence3_mesh(tip: tuple[float, float]) -> Mesh:
+    """Smallest mesh where the default config wants a flip (5 nodes, 4 triangles).
+
+    Interior node 4 has valence 3 inside triangle (0, 1, 2). Triangle (2, 1, 3)
+    with apex *tip* sits outside edge 1-2. Flipping 1-2 to 3-4 lifts node 4 to
+    valence 4. *tip* decides whether the quad 4-1-3-2 is convex.
+    """
+    nodes = np.array([[0, 0], [4, 0], [0, 4], tip, [1, 1]], dtype=np.float64)
+    elements = np.array([[0, 1, 4], [1, 2, 4], [2, 0, 4], [2, 1, 3]], dtype=np.int64)
+    seg = BoundarySegment(
+        node_ids=np.array([0, 1, 3, 2], dtype=np.int64),
+        bc_type=BoundaryType.MAINLAND,
+        is_open=False,
+    )
+    return Mesh(nodes=nodes, elements=elements, boundaries=(seg,))
+
+
+class TestFlipsKeepMeshValid:
+    def test_flip_keeps_counter_clockwise_order(self):
+        mesh = _make_valence3_mesh(tip=(4.0, 4.0))
+        result = balance_valence_triangles(mesh)
+        assert result.edges_flipped == 1  # a legal flip must still happen
+        assert compute_valence(result.mesh.elements)[4] == 4
+        assert (_signed_areas(result.mesh) > 0).all()
+        _assert_same_region(mesh, result.mesh)
+
+    def test_reflex_quad_is_not_flipped(self):
+        """Segment 3-4 passes outside node 1, so the flip would overlap."""
+        mesh = _make_valence3_mesh(tip=(7.0, -2.0))
+        assert (_signed_areas(mesh) > 0).all()
+        result = balance_valence_triangles(mesh)
+        assert result.edges_flipped == 0
+        np.testing.assert_array_equal(result.mesh.elements, mesh.elements)
+
+    def test_flip_never_duplicates_an_existing_edge(self):
+        """Node 7 has valence 3 inside triangle (0, 1, 2) of a hexagon fan.
+
+        Flipping 0-7 would create 1-2, which is already a rim edge, and would
+        list triangle (1, 2, 7) twice.
+        """
+        ang = np.arange(6) * np.pi / 3
+        ring = np.column_stack([np.cos(ang), np.sin(ang)])
+        nodes = np.vstack([[[0.0, 0.0]], ring, [(ring[0] + ring[1]) / 3]])
+        elements = np.array(
+            [[7, 0, 1], [1, 2, 7], [2, 0, 7]]
+            + [[0, k, k % 6 + 1] for k in range(2, 7)],
+            dtype=np.int64,
+        )
+        mesh = Mesh(nodes=nodes, elements=elements)
+        result = balance_valence_triangles(mesh)
+        assert (_signed_areas(result.mesh) > 0).all()
+        _assert_same_region(mesh, result.mesh)
+
+    def test_real_mesh_stays_valid(self):
+        """Block_O (2811 nodes): flips happen and every triangle stays valid."""
+        path = Path(__file__).parent / "fixtures" / "meshes" / "Block_O.14"
+        mesh = admesh.read_fort14(path)
+        result = balance_valence_triangles(mesh)
+        assert result.edges_flipped > 0
+        assert result.stats_after.pct_at_ideal > result.stats_before.pct_at_ideal
+        assert (_signed_areas(result.mesh) > 0).all()
+        _assert_same_region(mesh, result.mesh)
+
+
+def test_quickstart_valence_snippet_runs():
+    """The valence code block in docs/quickstart.md runs as written."""
+    page = Path(__file__).parents[1] / "docs" / "quickstart.md"
+    if not page.exists():
+        pytest.skip("docs/quickstart.md not present (installed-package run)")
+    section = page.read_text(encoding="utf-8").split("## Valence balancing", 1)[1]
+    code = re.search(r"```python\n(.*?)```", section, re.DOTALL).group(1)
+    exec(code, {"admesh": admesh, "mesh": _make_valence3_mesh(tip=(4.0, 4.0))})  # noqa: S102
 
 
 # ---------------------------------------------------------------------------
