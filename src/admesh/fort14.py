@@ -118,7 +118,7 @@ def _parse_int(token: str, cursor: _Cursor, expected: str) -> int:
         return int(token)
     except (TypeError, ValueError):
         # Some programs write ids as 12.000000. That is the number 12; 2.5 is an error.
-        if re.fullmatch(r"[+-]?[0-9]+\.0*", token or ""):
+        if re.fullmatch(r"[+-]?[0-9]{1,18}\.0*", token or ""):
             return int(token.partition(".")[0])
         raise cursor.fail(expected, token) from None
 
@@ -193,8 +193,9 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
 
     Some programs leave out the boundary section. The file then ends after its
     elements, and the boundaries are taken from the edges of the mesh, as
-    :func:`admesh.mesh_boundaries` gives them. A file that says that it has no
-    boundaries is read without any. The element ids may be any integers: a
+    :func:`admesh.mesh_boundaries` gives them. The same holds for a file that
+    ends after a count of zero open boundaries, before its land boundaries. A
+    file that counts zero of both is read without any. The element ids may be any integers: a
     :class:`Mesh` numbers its elements in the order of the file. Node ids must
     be 1, 2, 3 and so on.
 
@@ -204,8 +205,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
         If a row of such a segment lacks a column or has one that cannot be
         read. The segment then keeps its node ids only.
     UserWarning
-        If the file ends after its elements, or if the element ids are not 1,
-        2, 3 and so on.
+        If the file ends after its elements or before its land boundaries, or
+        if the element ids are not 1, 2, 3 and so on.
 
     Raises
     ------
@@ -252,6 +253,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
 
         # Element block: NE lines of "id 3 n1 n2 n3" — 1-based.
         elements = _room((n_elements, 3), np.int64, cursor, "elements")
+        element_ids: list[int] = []
         renumbered: tuple[int, int] | None = None  # line and id of the first unusual element id
         for i in range(n_elements):
             line = cursor.next_line(f"element {i + 1} of {n_elements}")
@@ -261,6 +263,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                     "element line 'id 3 n1 n2 n3' (5 tokens)", line
                 )
             elem_id = _parse_int(tokens[0], cursor, "integer element id")
+            element_ids.append(elem_id)
             if elem_id != i + 1 and renumbered is None:
                 renumbered = cursor.line_no, elem_id
             nodes_per_elem = _parse_int(
@@ -287,8 +290,12 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
 
         # Open boundary block. The file may end here, or after a count of zero.
         n_open_segs = 0
-        if not cursor.at_end():
+        ends_after_elements = cursor.at_end()
+        if not ends_after_elements:
             n_open_segs_line = cursor.next_line("'NOPE' open-segment count")
+            if renumbered and re.match(r"\s*[+-]?\d+\s+3(\s+\d+){3}", n_open_segs_line):
+                # With element ids such as 0, a count of zero would hide the rest of the elements.
+                raise cursor.fail(f"'NOPE' open-segment count after {n_elements} elements", n_open_segs_line)
             n_open_segs = _parse_count(n_open_segs_line.split()[0], cursor, "integer NOPE")
             if n_open_segs or not cursor.at_end():
                 # Total open boundary nodes (informational; we don't validate).
@@ -311,8 +318,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
             bc_code = 0
             if len(seg_tokens) >= 2:
                 try:
-                    bc_code = int(seg_tokens[1])
-                except (TypeError, ValueError):
+                    bc_code = _parse_int(seg_tokens[1], cursor, "integer IBTYPE")
+                except Fort14ParseError:
                     bc_code = 0
             ids = _room((n_seg_nodes,), np.int64, cursor, "boundary nodes")
             for j in range(n_seg_nodes):
@@ -407,12 +414,14 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
             )
 
         if renumbered is not None:
+            repeated = " Some ids occur more than once." if len(set(element_ids)) < n_elements else ""
             _warn_caller(
                 f"read_fort14: the element ids are not 1 to {n_elements} (line {renumbered[0]} has the id "
-                f"{renumbered[1]}). The mesh numbers its elements in the order of the file."
+                f"{renumbered[1]}).{repeated} The mesh numbers its elements in the order of the file."
             )
         if no_section:
-            boundaries = _boundaries_from_edges(nodes, elements, complete=handle.getvalue().endswith("\n"))
+            end = "without a boundary section" if ends_after_elements else "before its land boundaries"
+            boundaries = _boundaries_from_edges(nodes, elements, end, handle.getvalue()[-1:].isspace())
 
         # Bathymetry: only return when at least one node carries non-zero
         # depth — pure-zero columns are common in synthetic test meshes
@@ -431,22 +440,24 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
         handle.close()
 
 
-def _boundaries_from_edges(nodes: np.ndarray, elements: np.ndarray, complete: bool) -> list[BoundarySegment]:
-    """The boundaries of a mesh whose file ends after its elements, and a warning that says so."""
-    text = "read_fort14: the file ends without a boundary section. "
+def _boundaries_from_edges(
+    nodes: np.ndarray, elements: np.ndarray, end: str, complete: bool
+) -> list[BoundarySegment]:
+    """The boundaries of a mesh whose file ends too early, and a warning that says so."""
     segments: tuple[BoundarySegment, ...] = ()
+    found = "The mesh has no boundaries."
     try:
-        segments = mesh_boundaries(nodes, elements) if len(elements) else ()
+        segments = mesh_boundaries(nodes, elements)
+    except ValueError as err:
+        found = f"The mesh has no boundaries, because its edges do not give any: {err}."
+    if segments:
         islands = sum(seg.bc_type == BoundaryType.ISLAND_FREE_SLIP for seg in segments)
-        text += (
+        found = (
             f"The boundaries come from the edges of the mesh: {len(segments) - islands} outer coast(s) "
             f"and {islands} island(s). Set the open boundary yourself if the model needs one."
         )
-    except ValueError as err:
-        text += f"The mesh has no boundaries, because its edges do not give any: {err}."
-    if not complete:
-        text += " Its last line has no line end: if the file was cut off, the last number may be wrong."
-    _warn_caller(text)
+    cut = "" if complete else " Its last line has no line end: if the file was cut off, the last number may be wrong."
+    _warn_caller(f"read_fort14: the file ends {end}. {found}{cut}")
     return list(segments)
 
 
@@ -463,13 +474,14 @@ def _parse_land_columns(
     values: list[float] = []
     try:
         if columns.paired:
-            back_node = _parse_int(tokens[0], cursor, "paired node id")
+            # Whole numbers only: if the paired node is missing, a height such as 2.0 stands here.
+            back_node = int(tokens[0])
             if not 1 <= back_node <= n_nodes:
                 return None
             values.append(back_node - 1)
         for token in tokens[columns.paired : columns.paired + n_values]:
             values.append(_parse_float(token, cursor, "height or coefficient"))
-    except Fort14ParseError:
+    except ValueError:
         return None
     return values if np.isfinite(values).all() else None
 

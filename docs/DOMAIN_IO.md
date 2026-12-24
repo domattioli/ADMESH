@@ -169,7 +169,7 @@ The loader extracts:
 - The bounding box, computed from node coordinates.
 - Corner vertices, marked as fixed points.
 
-The file may end after its elements, without a boundary section. `read_fort14` then takes the boundaries from the edges of the mesh and warns.
+The file may end after its elements, or after a count of zero open boundaries. `read_fort14` then takes the boundaries from the edges of the mesh and warns.
 
 A domain cannot hold weirs, pipes and periodic boundaries. The loader warns when the file has their data (paired nodes, heights, coefficients), because a mesh generated from the domain lacks it. `read_fort14` and `write_fort14` keep it.
 

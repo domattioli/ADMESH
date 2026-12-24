@@ -42,13 +42,22 @@ def island() -> tuple[admesh.Mesh, str]:
     return mesh, out.getvalue()
 
 
-@pytest.mark.parametrize("rest", [[], ["", "  "], ["0 = open boundaries"], ["0", "0"]])
-def test_a_file_that_says_nothing_about_land_gets_the_rings_of_its_mesh(rest: list[str]) -> None:
+@pytest.mark.parametrize(
+    "rest, end",
+    [
+        ([], NO_SECTION),
+        (["", "  "], NO_SECTION),
+        (["0 = open boundaries"], "ends before its land boundaries"),
+        (["0", "0"], "ends before its land boundaries"),
+    ],
+)
+def test_a_file_that_says_nothing_about_land_gets_the_rings_of_its_mesh(rest: list[str], end: str) -> None:
     mesh, messages = read("\n".join([*HEAD, *rest]) + "\n")
     assert rings(mesh) == [(0, [0, 1, 2, 3, 0])]
     assert not mesh.boundaries[0].is_open
     (message,) = messages
-    assert NO_SECTION in message and "1 outer coast(s) and 0 island(s)" in message and "line end" not in message
+    assert f"the file {end}. The boundaries come from" in message
+    assert "1 outer coast(s) and 0 island(s)" in message and "line end" not in message
 
 
 @pytest.mark.parametrize("rest", [["0", "0", "0"], ["0 0", "0", "0"], ["0", "0", "0", "0"]])
@@ -99,8 +108,12 @@ def test_the_rings_and_depths_of_a_short_file_are_those_of_the_complete_file(isl
 
     (tmp_path / "short.14").write_text(short)
     (tmp_path / "full.14").write_text(text)
-    with pytest.warns(UserWarning, match=NO_SECTION):
+    with pytest.warns(UserWarning, match=NO_SECTION) as loading:
         domain = load_domain_from_fort14(tmp_path / "short.14")
+    with pytest.warns(UserWarning, match=NO_SECTION) as meshing:
+        admesh.triangulate(str(tmp_path / "short.14"), h_max=1.0, max_iter=1, quality_gate=None)
+    for caught in (loading, meshing):
+        assert [w.filename for w in caught if NO_SECTION in str(w.message)] == [__file__]
     whole = load_domain_from_fort14(tmp_path / "full.14")
     np.testing.assert_array_equal(domain.pts, whole.pts)
     np.testing.assert_array_equal(domain.holes[0], whole.holes[0])
@@ -115,16 +128,57 @@ def test_a_mesh_whose_edges_give_no_rings_is_read_without_boundaries() -> None:
 def test_a_file_without_elements_is_read_too() -> None:
     mesh, (message,) = read("points\n0 2\n1 0 0 1\n2 1 0 1\n")
     assert (mesh.n_nodes, mesh.n_elements, mesh.boundaries) == (2, 0, ())
-    assert NO_SECTION in message
+    assert message == f"read_fort14: the file {NO_SECTION}. The mesh has no boundaries."
+
+
+def test_a_clockwise_mesh_gets_its_rings() -> None:
+    mesh, _ = read("\n".join([*HEAD[:6], "1 3 1 3 2", "2 3 1 4 3"]) + "\n")
+    ((code, ring),) = rings(mesh)
+    assert code == 0 and ring[0] == ring[-1] and sorted(ring[1:]) == [0, 1, 2, 3]
+
+
+def test_a_space_behind_the_last_number_shows_that_it_is_complete() -> None:
+    _, (message,) = read("\n".join(HEAD) + " ")
+    assert "may be wrong" not in message
 
 
 @pytest.mark.parametrize("ids", [(374, 374), (0, 1), (5, 6), (2, 1), (1, 3)])
 def test_any_integers_are_element_ids(ids: tuple[int, int]) -> None:
-    rows = [f"{ids[0]} 3 1.000000 2. 3", f"{ids[1]} 3 1 3.0 4.000000"]
+    rows = [f"{ids[0]} 3 1.000000 2. +3.", f"{ids[1]} 3 1 3.0 4.000000"]
     mesh, (message,) = read("\n".join([*HEAD[:6], *rows, "0", "0", "0", "0"]) + "\n")
     assert mesh.elements.tolist() == [[0, 1, 2], [0, 2, 3]]
     first = 7 if ids[0] != 1 else 8
     assert f"line {first} has the id {ids[first - 7]}" in message
+    assert ("occur more than once" in message) == (ids[0] == ids[1])
+
+
+@pytest.mark.parametrize("rest", [[], ["0", "0", "1", "5", "5 0", "1", "2", "3", "4", "1"]])
+def test_an_element_behind_the_last_one_is_not_a_count_of_open_boundaries(rest: list[str]) -> None:
+    rows = ["0 3 1 2 3", "0 3 1 3 4", *rest]
+    with pytest.raises(Fort14ParseError, match="after 1 elements") as caught:
+        read("\n".join(["grid", "1 4", *HEAD[2:6], *rows]) + "\n")
+    assert caught.value.line_no == 8
+
+
+def test_an_id_with_too_many_digits_is_a_parse_error() -> None:
+    with pytest.raises(Fort14ParseError):
+        read("\n".join([*HEAD[:6], "1" * 5000 + ". 3 1 2 3", HEAD[7]]) + "\n")
+
+
+def test_boundary_counts_and_codes_may_end_in_zeros() -> None:
+    mesh, messages = read("\n".join([*HEAD, "1.0", "2.0", "2.0 1.0", "1.0", "2.0", "1.", "2.", "2.0 20.0", "3.0", "4"]))
+    assert messages == []
+    assert [(int(b.bc_type), b.is_open, b.node_ids.tolist()) for b in mesh.boundaries] == [
+        (1, True, [0, 1]),
+        (20, False, [2, 3]),
+    ]
+
+
+@pytest.mark.parametrize("code, rows", [(24, ["1 2.0 1.0 1.0 7", "2 2.0 1.0 1.0 7"]), (94, ["1 3.0", "2 4.0"])])
+def test_a_height_is_not_taken_for_a_missing_paired_node(code: int, rows: list[str]) -> None:
+    mesh, (message,) = read("\n".join([*HEAD, "0", "0", "1", "4", f"2 {code}", *rows]) + "\n")
+    assert "missing or unreadable columns" in message
+    assert mesh.boundaries[0].back_nodes is None and mesh.boundaries[0].node_ids.tolist() == [0, 1]
 
 
 @pytest.mark.parametrize("row", ["x 3 1 3 4", "2.5 3 1 3 4", "2 3 1 3.5 4", "2 3 1 3 1e0", "2 3 1 3 .0", "2 3 1 3 5.0"])
