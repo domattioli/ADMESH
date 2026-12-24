@@ -1042,6 +1042,33 @@ def _translate_domain(domain: Domain, origin: np.ndarray) -> Domain:
     return dataclasses.replace(domain, **new)  # type: ignore[arg-type]
 
 
+def _solve(port_domain, h0: float, fh: Callable | None, opts: dict) -> tuple:
+    """Run distmesh on a port ``Domain`` and return ``(p, t)``.
+
+    The loop in :mod:`admesh._accel.distmesh2d` returns the port's mesh bit for
+    bit in less time (#216). ``ADMESH_ACCEL=0`` in the environment runs the port
+    itself. So does replacing a function of ``admesh._stages.routine``, as
+    benchmarks and tests do to time or stub the solver.
+    """
+    from admesh._stages import distmesh, routine
+
+    if (
+        os.environ.get("ADMESH_ACCEL", "1").strip().lower() in ("0", "false")
+        or routine.distmesh2d is not distmesh.distmesh2d
+        or routine.triangulate.__module__ != routine.__name__
+    ):
+        return routine.triangulate(port_domain, h0=h0, fh=fh, **opts)
+
+    from admesh._accel.distmesh2d import distmesh2d
+
+    # The port also seeds along boundary_polygon. triangulate has done that before:
+    # the seeds are fixed points by now, or there are none.
+    pfix = port_domain.fixed_points
+    return distmesh2d(
+        port_domain.fd, fh, h0, port_domain.bbox, pfix if pfix.size else None, **opts
+    )
+
+
 def triangulate(
     domain: Domain | str | "os.PathLike[str]",
     *,
@@ -1211,7 +1238,6 @@ def triangulate(
     # dependency cycle with the faithful-port modules at import time.
     from admesh._stages.domains import Domain as _PortDomain
     from admesh._stages.quality import mesh_quality
-    from admesh._stages.routine import triangulate as _routine_triangulate
 
     if not isinstance(domain, (_PortDomain, Domain)):
         domain = _load_domain_from_source(domain)
@@ -1612,7 +1638,7 @@ def triangulate(
                 fixed_points=pfix,
             )
 
-    p, t = _routine_triangulate(port_domain, h0=h0, fh=fh, **opts)
+    p, t = _solve(port_domain, h0, fh, opts)
     nodes = np.asarray(p, dtype=np.float64)
     elements = np.asarray(t, dtype=np.int64)
 

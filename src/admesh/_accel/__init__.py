@@ -1,8 +1,8 @@
-"""Optional accelerators, not used by default and not imported by ``admesh``.
+"""Accelerators for distmesh (#216). Both return the port's result bit for bit.
 
-``distmesh_force`` is a Numba force step for distmesh (#216). It agrees with the
-NumPy step exactly, but measured only about 1.07x end to end on WNAT, because
-the force step is about 14 percent of the run time (see
-``specs/032-open-issue-sweep/baselines.md``). It is kept for experiments; bind
-it with ``admesh.api.use_force_kernel("numba")``. Numba is needed only here.
+``distmesh2d`` is the solver loop that ``admesh.triangulate`` runs by default. It
+is plain NumPy. ``ADMESH_ACCEL=0`` in the environment runs the port instead.
+
+``distmesh_force`` is an optional Numba force step. Nothing uses it by default;
+bind it with ``admesh.api.use_force_kernel("numba")``. Only this one needs Numba.
 """
