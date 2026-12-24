@@ -111,7 +111,7 @@ Current release: 1.3.0 (2026-12-24); see [CHANGELOG](CHANGELOG.md). The public A
 - Issues and pull requests are welcome on [GitHub](https://github.com/domattioli/ADMESH); see [`CONTRIBUTING.md`](CONTRIBUTING.md). To share a `fort.14` mesh, see [`docs/share-your-mesh.md`](docs/share-your-mesh.md).
 
 <!-- ack -->
-**Acknowledgement.** Code added after the original MATLAB port was written using AI coding tools built on Anthropic and OpenAI models. The 13 ported stages are checked against the MATLAB reference tests.
+**Acknowledgement.** Code added after the original MATLAB port was written using AI coding tools built on Anthropic and OpenAI models. All 13 ported stages have tests; for one of them (background grid) the repository holds MATLAB output to compare with.
 <!-- /ack -->
 
 **License.** Apache-2.0; a port of the MIT-licensed ADMESH (see [`NOTICE`](NOTICE)). A non-binding request about AI training is in [`AI-TRAINING.md`](AI-TRAINING.md).

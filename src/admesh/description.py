@@ -168,10 +168,7 @@ def _show(value: object) -> str:
 
 
 def _snap(points: np.ndarray) -> np.ndarray:
-    """Round to the micrometre that fort.14 stores.
-
-    10 km and 10000 m then give the same coordinates to the last bit.
-    """
+    """Round to a micrometre, so that 10 km and 10000 m give the same coordinates to the last bit."""
     return np.round(points, 6) + 0.0  # + 0.0 turns -0.0 into 0.0
 
 
