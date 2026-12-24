@@ -23,17 +23,22 @@ from scipy.spatial import cKDTree
 
 from admesh._fast_sdf import fast_sdf
 from admesh._stages import distmesh as _dm
+from admesh.api import _translated
 
-# Every function that fast_sdf returns shares one code object.
+# All functions that a factory returns share one code object, and only they do.
 _FAST_SDF_CODE = fast_sdf([np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])]).__code__
+_TRANSLATED_CODE = _translated(len, np.zeros(2)).__code__
 
 
 def _is_exact(fd):
     """True when ``fd`` came from ``fast_sdf``: pointwise, and an exact distance.
 
+    ``triangulate`` may have moved it to a local origin, which changes neither.
     A function supplied by the user may be neither, so it gets every call the
     port makes.
     """
+    if getattr(fd, "__code__", None) is _TRANSLATED_CODE:
+        fd = fd.__wrapped__
     return getattr(fd, "__code__", None) is _FAST_SDF_CODE
 
 

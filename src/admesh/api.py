@@ -939,6 +939,35 @@ def _translate_domain(domain: Domain, origin: np.ndarray) -> Domain:
     return dataclasses.replace(domain, **new)  # type: ignore[arg-type]
 
 
+def _solve(port_domain, h0: float, fh: Callable | None, opts: dict) -> tuple:
+    """Run distmesh on a port ``Domain`` and return ``(p, t)``.
+
+    The loop in :mod:`admesh._accel.distmesh2d` returns the port's mesh bit for
+    bit in less time (#216). ``ADMESH_ACCEL=0`` in the environment runs the port
+    itself. So does replacing a function of ``admesh._stages.routine``, as
+    benchmarks and tests do to time or stub the solver.
+    """
+    from admesh._stages import distmesh, routine
+
+    if (
+        os.environ.get("ADMESH_ACCEL", "1").strip().lower() in ("0", "false")
+        or routine.distmesh2d is not distmesh.distmesh2d
+        or routine.triangulate.__module__ != routine.__name__
+    ):
+        return routine.triangulate(port_domain, h0=h0, fh=fh, **opts)
+
+    from admesh._accel.distmesh2d import distmesh2d
+
+    # Pinned points as in the port: seeds along the outline, then fixed points.
+    pinned = [port_domain.fixed_points]
+    if port_domain.boundary_polygon is not None:
+        pinned.insert(0, routine._seed_boundary_1d(port_domain.boundary_polygon, fh, h0))
+    pinned = [a for a in pinned if a.size]
+    return distmesh2d(
+        port_domain.fd, fh, h0, port_domain.bbox, np.vstack(pinned) if pinned else None, **opts
+    )
+
+
 def triangulate(
     domain: Domain | str | "os.PathLike[str]",
     *,
@@ -1100,7 +1129,6 @@ def triangulate(
     # dependency cycle with the faithful-port modules at import time.
     from admesh._stages.domains import Domain as _PortDomain
     from admesh._stages.quality import mesh_quality
-    from admesh._stages.routine import triangulate as _routine_triangulate
 
     if not isinstance(domain, (_PortDomain, Domain)):
         domain = _load_domain_from_source(domain)
@@ -1452,7 +1480,7 @@ def triangulate(
                 fixed_points=pfix,
             )
 
-    p, t = _routine_triangulate(port_domain, h0=h0, fh=fh, **opts)
+    p, t = _solve(port_domain, h0, fh, opts)
     nodes = np.asarray(p, dtype=np.float64)
     elements = np.asarray(t, dtype=np.int64)
 

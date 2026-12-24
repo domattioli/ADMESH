@@ -9,13 +9,11 @@ import pytest
 
 import admesh
 from admesh import _fast_sdf
+from admesh._accel import distmesh2d as accel
 from admesh._stages import distmesh as port
 from admesh._stages import routine
 from admesh._stages.domains import ALL as MVP_DOMAINS
 from admesh.loaders import _domain_from_polygon, load_domain_from_fort14
-
-pytest.importorskip("numba")
-from admesh._accel import distmesh2d as accel
 
 REPO = Path(__file__).resolve().parent.parent
 WNAT = REPO / "tests/fixtures/fort14/adcirc_examples/wnat_test.14"
@@ -52,15 +50,24 @@ def force_step(request, monkeypatch):
     monkeypatch.setattr(port, "_HAS_CPP", request.param == "cpp")
 
 
-def _mesh(monkeypatch, solver, dom, **kw):
-    with monkeypatch.context() as m:
-        m.setattr(routine, "distmesh2d", solver)
-        return admesh.triangulate(dom, quality_gate=(0, 0), **kw)
+def _both(monkeypatch, dom, **kw):
+    """The mesh of ``triangulate`` with the port, then with the accelerated loop."""
+    runs = []
+    loop = accel.distmesh2d
+    monkeypatch.setattr(accel, "distmesh2d", lambda *a, **k: (runs.append(1), loop(*a, **k))[1])
+    out = []
+    for switch in ("0", "1"):
+        monkeypatch.setenv("ADMESH_ACCEL", switch)
+        out.append(admesh.triangulate(dom, quality_gate=(0, 0), **kw))
+        assert len(runs) == int(switch)
+    return out
 
 
 def _assert_same(a, b):
+    a, b = ((m.nodes, m.elements) if hasattr(m, "nodes") else m for m in (a, b))
     assert np.array_equal(a[0], b[0])
     assert np.array_equal(a[1], b[1])
+    assert a[1].dtype == b[1].dtype
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
@@ -68,10 +75,9 @@ def _assert_same(a, b):
 @pytest.mark.parametrize("case", CASES)
 def test_same_mesh_as_port(case, boundary, force_step, monkeypatch):
     dom, kw = CASES[case]
-    want = _mesh(monkeypatch, port.distmesh2d, dom, boundary=boundary, **kw)
-    got = _mesh(monkeypatch, accel.distmesh2d, dom, boundary=boundary, **kw)
+    want, got = _both(monkeypatch, dom, boundary=boundary, **kw)
     assert len(want.elements) > 0
-    _assert_same((want.nodes, want.elements), (got.nodes, got.elements))
+    _assert_same(want, got)
 
 
 def test_same_frames_and_warm_start_as_port():
@@ -106,19 +112,43 @@ def test_user_distance_function_gets_the_ports_calls():
     assert all(np.array_equal(a, b) for a, b in zip(want, got))
 
 
-def test_polygon_domain_skips_distance_evaluations(monkeypatch):
-    """Without this saving the accelerated loop has no point."""
-    dom = _domain_from_polygon([COAST])
-    kernel = _fast_sdf._grid_sdf_numba
+@pytest.mark.parametrize("case", ["coast_with_hole", "utm"])
+def test_polygon_domain_skips_distance_evaluations(case, monkeypatch):
+    """Without this saving the loop has no point. UTM coordinates are moved to a
+    local origin first, which must not hide the polygon distance."""
+    dom, kw = CASES[case]
+    if not _fast_sdf._HAVE_NUMBA:
+        pytest.skip("counts the points that reach the Numba kernels")
     points = []
-    monkeypatch.setattr(
-        _fast_sdf, "_grid_sdf_numba", lambda px, *a: (points.append(len(px)), kernel(px, *a))[1]
-    )
-    port.distmesh2d(dom.sdf, None, 0.1, dom.bbox, COAST, niter=30)
-    by_port = sum(points)
-    points.clear()
-    accel.distmesh2d(dom.sdf, None, 0.1, dom.bbox, COAST, niter=30)
-    assert 0 < sum(points) < 0.5 * by_port
+    for name in ("_sdf_numba", "_grid_sdf_numba"):
+        kernel = getattr(_fast_sdf, name)
+        monkeypatch.setattr(
+            _fast_sdf, name,
+            lambda px, *a, kernel=kernel: (points.append(len(px)), kernel(px, *a))[1],
+        )
+    counts = []
+    for switch in ("0", "1"):
+        monkeypatch.setenv("ADMESH_ACCEL", switch)
+        points.clear()
+        admesh.triangulate(dom, quality_gate=(0, 0), **kw)
+        counts.append(sum(points))
+    assert 0 < counts[1] < 0.5 * counts[0]
+
+
+def test_default_runs_the_loop_and_a_replaced_port_wins(monkeypatch):
+    monkeypatch.delenv("ADMESH_ACCEL", raising=False)
+    dom = CASES["square"][0]
+    loop, runs = accel.distmesh2d, []
+    monkeypatch.setattr(accel, "distmesh2d", lambda *a, **k: (runs.append(1), loop(*a, **k))[1])
+    admesh.triangulate(dom, h_max=0.3, quality_gate=(0, 0))
+    assert runs == [1]
+    stub = (np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]), np.array([[0, 1, 2]]))
+    for name in ("distmesh2d", "triangulate"):
+        with monkeypatch.context() as m:
+            m.setattr(routine, name, lambda *a, **k: stub)
+            mesh = admesh.triangulate(dom, h_max=0.3, boundary="free", quality_gate=(0, 0))
+        assert len(mesh.elements) == 1
+    assert runs == [1]
 
 
 @pytest.mark.slow
@@ -126,9 +156,7 @@ def test_polygon_domain_skips_distance_evaluations(monkeypatch):
 @pytest.mark.parametrize("boundary", ["fixed", "free"])
 def test_same_mesh_as_port_wnat(boundary, force_step, monkeypatch):
     dom = load_domain_from_fort14(str(WNAT))
-    want = _mesh(monkeypatch, port.distmesh2d, dom, h_max=0.5, boundary=boundary)
-    got = _mesh(monkeypatch, accel.distmesh2d, dom, h_max=0.5, boundary=boundary)
-    _assert_same((want.nodes, want.elements), (got.nodes, got.elements))
+    _assert_same(*_both(monkeypatch, dom, h_max=0.5, boundary=boundary))
 
 
 @pytest.mark.slow
