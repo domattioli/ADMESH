@@ -74,7 +74,7 @@ def extract_version_from_pyproject() -> Optional[str]:
     try:
         with open("pyproject.toml") as f:
             content = f.read()
-        match = re.search(r'version\s*=\s*["\']([^"\']+ )["\']', content)
+        match = re.search(r'^version\s*=\s*["\']([^"\']+)["\']', content, re.MULTILINE)
         return match.group(1) if match else None
     except Exception as e:
         print(f"⚠️  Could not read pyproject.toml: {e}")
@@ -84,12 +84,12 @@ def extract_version_from_pyproject() -> Optional[str]:
 def extract_release_notes(version: str) -> Optional[str]:
     """Extract release notes for a specific version from CHANGELOG.md."""
     try:
-        with open("CHANGELOG.md") as f:
+        with open("CHANGELOG.md", encoding="utf-8") as f:
             content = f.read()
 
         # Look for section matching the version
         # Patterns: ## v1.0.0, ## [1.0.0], ## Version 1.0.0
-        pattern = rf"^##\s+(?:\[?v?)?{re.escape(version)}(?:\])?.*?(?=^##\s|$)"
+        pattern = rf"^##\s+(?:\[?v?)?{re.escape(version)}(?:\])?.*?(?=^##\s|\Z)"
         match = re.search(pattern, content, re.MULTILINE | re.DOTALL)
 
         if match:
@@ -142,7 +142,7 @@ def create_github_release(
 def upload_to_pypi(no_pypi: bool = False) -> Tuple[bool, str]:
     """Upload distribution to PyPI using twine."""
     if no_pypi:
-        print("⏭️  Skipping PyPI upload (--no-pypi flag set)")
+        print("⏭️  Skipping PyPI upload")
         return True, "PyPI upload skipped"
 
     print("📦 Uploading to PyPI...")
@@ -175,7 +175,7 @@ def main() -> int:
     parser.add_argument(
         "--draft",
         action="store_true",
-        help="Create as draft release on GitHub",
+        help="Create as draft release on GitHub, without PyPI upload",
     )
     parser.add_argument(
         "--repo",
@@ -225,7 +225,7 @@ def main() -> int:
     print(f"  ✅ Release created: {message}\n")
 
     # Step 5: Upload to PyPI
-    success, message = upload_to_pypi(no_pypi=args.no_pypi)
+    success, message = upload_to_pypi(no_pypi=args.no_pypi or args.draft)
     if not success:
         print(f"  ❌ {message}")
         return 1
@@ -233,13 +233,13 @@ def main() -> int:
 
     # Step 6: Report success
     release_url = f"https://github.com/{args.repo or 'domattioli/ADMESH'}/releases/tag/v{version}"
-    pypi_url = f"https://pypi.org/project/admesh/{version}/"
+    pypi_url = f"https://pypi.org/project/admesh2D/{version}/"
 
     print("=" * 70)
     print("🎉 Release published successfully!")
     print("=" * 70)
     print(f"GitHub Release: {release_url}")
-    if not args.no_pypi:
+    if not (args.no_pypi or args.draft):
         print(f"PyPI Package:   {pypi_url}")
     print()
 

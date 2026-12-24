@@ -1,156 +1,52 @@
-# Publish Release Guide
+# Publish a release
 
-Automated GitHub release and PyPI publication for ADMESH.
+`scripts/publish_release.py` creates a GitHub release with the `gh` CLI and
+uploads the files in `dist/` to PyPI with `twine`.
 
-## Quick Start
+## Prepare
 
-```bash
-# Publish new release (auto-detect version from pyproject.toml)
-python scripts/publish_release.py
+1. Install the tools:
 
-# Publish with explicit version
-python scripts/publish_release.py --version 0.2.0
-
-# Create draft release (for testing)
-python scripts/publish_release.py --draft
-
-# Skip PyPI upload
-python scripts/publish_release.py --no-pypi
-```
-
-## Features
-
-- **Auto-detect version** from `pyproject.toml` if not specified
-- **Extract release notes** from `CHANGELOG.md` automatically
-- **Create GitHub release** via `gh` CLI with release notes
-- **Upload to PyPI** via `twine`
-- **Validate prerequisites**: checks for `gh`, `twine`, `dist/`, clean git state
-- **Support flags** for testing and customization:
-  - `--version`: explicit version number
-  - `--draft`: create draft release on GitHub
-  - `--no-pypi`: skip PyPI upload
-  - `--repo`: custom GitHub repository (format: `owner/repo`)
-- **Report final URLs** for release and PyPI package
-
-## Prerequisites
-
-1. **gh CLI installed**
    ```bash
-   brew install gh        # macOS
+   brew install gh          # macOS
    sudo apt-get install gh  # Ubuntu/Debian
+   pip install twine build
    ```
 
-2. **twine installed**
-   ```bash
-   pip install twine
-   ```
+2. Set the version in `pyproject.toml`, `src/admesh/__init__.py`,
+   `CITATION.cff`, `.zenodo.json`, `README.md` and `docs/index.md`. Add a
+   section for it to `CHANGELOG.md`, for example `## [0.2.0] - 2026-04-27`. Its
+   text becomes the text of the GitHub release.
+3. Run `pytest`.
+4. Commit all changes. The script stops if the working tree is not clean.
+5. Merge `development` into `main` with a pull request. The tag goes on `main`.
+6. Build the files in `dist/`:
 
-3. **Build artifacts in dist/**
    ```bash
    python -m build
    ```
 
-4. **Clean git state** (all changes committed)
-
-5. **Version in pyproject.toml**
-   ```toml
-   [project]
-   version = "0.2.0"
-   ```
-
-6. **Release notes in CHANGELOG.md**
-   ```markdown
-   ## 0.2.0 (2026-04-27)
-
-   - Feature 1 description
-   - Bug fix description
-   ```
-
-## How It Works
-
-### 1. Prerequisites Validation
-
-Checks for: `gh` CLI, `twine`, `dist/` directory, clean git state. Exits with error if any prerequisite fails.
-
-### 2. Version Detection
-
-1. Use `--version` flag if provided
-2. Auto-detect from `pyproject.toml`: looks for `version = "X.Y.Z"` in `[project]` section
-
-### 3. Release Notes Extraction
-
-Reads `CHANGELOG.md` and extracts section matching version:
-- Patterns supported: `## v1.0.0`, `## [1.0.0]`, `## 1.0.0`
-- Extracts everything until next section header or EOF
-
-### 4. GitHub Release Creation
-
-Uses `gh release create` to create release tag (auto-prefixed with `v`), attach release notes, support draft mode + custom repository.
-
-### 5. PyPI Upload
-
-Uses `twine upload dist/`, skip if `--no-pypi` flag used.
-
-### 6. Report Results
-
-Displays GitHub release URL and PyPI package URL.
-
-## Exit Codes
-
-- `0`: Success
-- `1`: Validation or execution failure
-
-## Troubleshooting
-
-### "gh CLI not found"
-```bash
-brew install gh    # macOS
-# or see https://github.com/cli/cli#installation
-```
-
-### "twine not found"
-```bash
-pip install twine
-```
-
-### "dist/ directory not found"
-```bash
-python -m build
-```
-
-### "Git working directory has uncommitted changes"
-```bash
-git add -A && git commit -m "Release preparation"
-```
-
-### "Could not determine version"
-Add version to `pyproject.toml` or use `--version` flag.
-
-### "No release notes found in CHANGELOG.md"
-Add section matching `## [v]VERSION [...]` pattern.
-
-## Release Workflow
+## Publish
 
 ```bash
-# 1. Prepare
-# Update version in pyproject.toml
-# Update CHANGELOG.md
-pytest
-
-# 2. Build
-python -m build
-
-# 3. Publish
-python scripts/publish_release.py
-
-# 4. Verify
-# GitHub: https://github.com/domattioli/ADMESH/releases
-# PyPI: https://pypi.org/project/admesh/
+python scripts/publish_release.py --version 0.2.0 --no-pypi
 ```
 
-## See Also
+| Option | Effect |
+|---|---|
+| `--version X.Y.Z` | the version to release, by default the one in `pyproject.toml`; the tag is `vX.Y.Z` |
+| `--draft` | create a draft release on GitHub, without the PyPI upload |
+| `--no-pypi` | skip the PyPI upload |
+| `--repo owner/repo` | use another GitHub repository |
 
-- [CHANGELOG.md](../CHANGELOG.md)
-- [pyproject.toml](../pyproject.toml)
-- [gh CLI documentation](https://cli.github.com/manual/)
-- [twine documentation](https://twine.readthedocs.io/)
+The script exits with 0 on success and 1 on failure.
+
+Use `--no-pypi`: a published GitHub release starts
+`.github/workflows/publish.yml`, which builds the wheels and uploads them to
+PyPI. Without the option the script uploads everything in `dist/` as well. An
+upload to PyPI cannot be undone.
+
+## Check
+
+- <https://github.com/domattioli/ADMESH/releases>
+- <https://pypi.org/project/admesh2D/>

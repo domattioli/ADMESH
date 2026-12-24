@@ -1,4 +1,4 @@
-"""Thin client for the token-gated Valence mesh API (spec 031).
+"""Thin client for the token-gated Valence mesh API.
 
 Uses only the standard library. The token comes from ``VALENCE_TOKEN`` and
 the base URL defaults to the public Valence API and can be overridden with

@@ -1,17 +1,8 @@
 # Contributing
 
-See **[CONTRIBUTING.md](https://github.com/domattioli/ADMESH/blob/development/CONTRIBUTING.md)**
-at the repository root for the full contributor guide.
+The contributor guide is
+[CONTRIBUTING.md](https://github.com/domattioli/ADMESH/blob/development/CONTRIBUTING.md)
+at the repository root.
 
-## Quick reference
-
-- Dev setup: `pip install -e ".[dev]"`
-- Tests: `pytest -m "not slow" -q`
-- Branch: all in-progress work on `development`; spec branches
-  (`NNN-name`) for multi-commit features.
-- Never push to `main`; never force-push to a branch with an open PR;
-  never `--no-verify`.
-
-## Issue templates
-
-- ADMESH bug or feature → [github.com/domattioli/ADMESH/issues](https://github.com/domattioli/ADMESH/issues)
+Report bugs and request features at
+[github.com/domattioli/ADMESH/issues](https://github.com/domattioli/ADMESH/issues).

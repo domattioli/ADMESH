@@ -126,10 +126,11 @@ def run_worker(tree: pathlib.Path, domain: str, params: dict, niter: int,
         "--out", str(out),
         "--label", label,
     ]
-    env = {"PYTHONPATH": str(tree)}
+    source = tree / "src" if (tree / "src" / "admesh").is_dir() else tree  # src/ since v0.5.1
+    env = {"PYTHONPATH": str(source)}
     import os
     full_env = {**os.environ, **env}
-    print(f"  running {label} (PYTHONPATH={tree}) ...", flush=True)
+    print(f"  running {label} (PYTHONPATH={source}) ...", flush=True)
     subprocess.run(cmd, check=True, env=full_env)
     return json.loads(out.read_text())
 

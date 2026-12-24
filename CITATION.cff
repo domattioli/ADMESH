@@ -3,12 +3,12 @@ message: "If you use this software, please cite both the algorithm paper and the
 type: software
 title: "ADMESH: automatic unstructured triangular mesh generator for 2D shallow-water models (Python)"
 abstract: >-
-  Python port of the ADMESH library originally developed in MATLAB at The Ohio
-  State University Computational Hydrodynamics and Informatics Lab. Implements
-  the 13-stage ADMESH pipeline (distance, curvature, medial axis, bathymetry,
-  dominant-tide, boundary-condition enforcement, mesh-size solver, distmesh2d,
-  mesh-quality, boundary cleanup, valence balancing) with fort.14 round-trip
-  I/O for ADCIRC compatibility.
+  Python port of the ADMESH library developed in MATLAB at The Ohio State
+  University Computational Hydrodynamics and Informatics Lab. Its 13 stages
+  build an optional mesh-size field from boundary curvature, channel width,
+  bathymetric gradient and tidal wavelength, and place nodes by distmesh
+  relaxation.
+  Reads and writes ADCIRC fort.14 and Gmsh 2.2 files.
 authors:
   - family-names: Mattioli
     given-names: Dominik O.

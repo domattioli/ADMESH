@@ -301,9 +301,10 @@ def test_fixed_boundary_meshes_the_corners_at_any_size(outline, h_max: float) ->
     assert all((mesh.nodes == corner).all(axis=1).any() for corner in ring)
 
 
-def test_too_few_initial_points_are_named() -> None:
-    """The size may be fine: 9 points on one line make no triangle."""
-    line = np.column_stack([np.linspace(0.1, 0.9, 9), np.full(9, 0.5)])
+@pytest.mark.parametrize("start", [(0.1, 0.5), (3.0, 3.0)], ids=["on one line", "all outside"])
+def test_too_few_initial_points_are_named(start) -> None:
+    """The size may be fine: 9 points on one line make no triangle, and points outside are dropped."""
+    line = np.column_stack([start[0] + np.linspace(0.0, 0.8, 9), np.full(9, start[1])])
     domain = Domain(sdf=lambda p: np.hypot(p[:, 0] - 0.5, p[:, 1] - 0.5) - 0.5, bbox=(0.0, 0.0, 1.0, 1.0))
     with pytest.raises(ValueError, match="other initial_points"):
         admesh.triangulate(domain, h_max=0.1, boundary="free", initial_points=line)
