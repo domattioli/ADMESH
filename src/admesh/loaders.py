@@ -276,10 +276,18 @@ def load_domain_from_fort14(path: str | Path) -> Domain:
     -------
     Domain
         Domain with polygon rings extracted from fort.14 boundaries.
+
+    Warns
+    -----
+    UserWarning
+        If the file has weir, pipe or periodic boundary data. A domain cannot
+        hold it, so a mesh generated from the domain lacks it.
     """
+    from admesh.api import _warn_land_data_lost
     from admesh.fort14 import read_fort14
 
     mesh = _counterclockwise(read_fort14(path))
+    _warn_land_data_lost(mesh, "load_domain_from_fort14", "A mesh generated from this domain")
     rings = _fort14_rings(mesh)
 
     if not rings:

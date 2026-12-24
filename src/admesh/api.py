@@ -18,7 +18,7 @@ import functools
 import os
 import warnings
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, NamedTuple
 
 import numpy as np
 
@@ -33,6 +33,28 @@ __all__ = [
     "Domain",
     "triangulate",
 ]
+
+
+class _LandColumns(NamedTuple):
+    """What follows the node id in the rows of one fort.14 land-boundary type."""
+
+    paired: bool  # a node across the weir, pipe or periodic boundary
+    n_coeffs: int | None  # coefficients behind the crest height; None: no height either
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        """The :class:`BoundarySegment` fields that hold these columns."""
+        return ("back_nodes",) * self.paired + ("heights", "coeffs") * (self.n_coeffs is not None)
+
+
+# IBTYPE codes whose rows carry more than the node id. The column order is in
+# docs/PORTING_NOTES.md, "Weir, pipe and periodic boundaries".
+_LAND_COLUMNS: dict[int, _LandColumns] = {
+    **dict.fromkeys((3, 13, 23), _LandColumns(paired=False, n_coeffs=1)),
+    **dict.fromkeys((4, 24, 64), _LandColumns(paired=True, n_coeffs=2)),
+    **dict.fromkeys((5, 25), _LandColumns(paired=True, n_coeffs=5)),
+    94: _LandColumns(paired=True, n_coeffs=None),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,11 +74,29 @@ class BoundarySegment:
         ``True`` iff this segment lives in the fort.14 *open* boundary
         block. Tracked separately from ``bc_type`` so uncommon ADCIRC
         codes that may appear in either block round-trip faithfully.
+    back_nodes
+        Shape ``(N,)``, dtype ``int64``, **0-based**. The node across the
+        boundary for each of ``node_ids``: two-sided weirs (IBTYPE 4, 24,
+        64), pipes (5, 25) and periodic boundaries (94). Otherwise ``None``.
+    heights
+        Shape ``(N,)``, ``float64``. Crest height per node of a weir or pipe
+        boundary (IBTYPE 3, 13, 23, 4, 24, 64, 5, 25). Otherwise ``None``.
+    coeffs
+        Shape ``(N, K)``, ``float64``, in fort.14 column order. IBTYPE 3, 13
+        and 23: supercritical flow coefficient. 4, 24 and 64: subcritical,
+        supercritical. 5 and 25: the same two, then pipe height, pipe
+        coefficient, pipe diameter. Otherwise ``None``.
+
+    A type has all of its fields or none of them. A segment with a weir, pipe
+    or periodic code and no such data is allowed; it holds node ids only.
     """
 
     node_ids: np.ndarray
     bc_type: BoundaryType | int
     is_open: bool
+    back_nodes: np.ndarray | None = None
+    heights: np.ndarray | None = None
+    coeffs: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         ids = self.node_ids
@@ -77,6 +117,69 @@ class BoundarySegment:
                 "BoundarySegment.node_ids contains negative indices "
                 "(must be 0-based and non-negative)"
             )
+        if self._has_land_data():
+            self._check_land_data()
+
+    def _has_land_data(self) -> bool:
+        """True if the segment holds weir, pipe or periodic boundary data."""
+        return not (self.back_nodes is None and self.heights is None and self.coeffs is None)
+
+    def _check_land_data(self) -> None:
+        """Raise unless the optional arrays fit the boundary type and the nodes."""
+        code, n = int(self.bc_type), self.node_ids.size
+        given = tuple(
+            name for name in ("back_nodes", "heights", "coeffs") if getattr(self, name) is not None
+        )
+        columns = _LAND_COLUMNS.get(code)
+        if self.is_open or columns is None:
+            block = "open" if self.is_open else "land"
+            raise ValueError(
+                f"BoundarySegment of IBTYPE {code} in the {block} block has no {', '.join(given)}"
+            )
+        if given != columns.fields:
+            raise ValueError(
+                f"BoundarySegment of IBTYPE {code} needs {', '.join(columns.fields)} together "
+                f"and nothing else, got {', '.join(given)}"
+            )
+        shapes = {"back_nodes": (n,), "heights": (n,), "coeffs": (n, columns.n_coeffs)}
+        for name in given:
+            values = getattr(self, name)
+            dtype = np.int64 if name == "back_nodes" else np.float64
+            if not isinstance(values, np.ndarray):
+                raise TypeError(
+                    f"BoundarySegment.{name} must be a numpy.ndarray, got {type(values).__name__}"
+                )
+            if values.shape != shapes[name] or values.dtype != dtype:
+                raise ValueError(
+                    f"BoundarySegment.{name} of IBTYPE {code} must be {np.dtype(dtype)} with shape "
+                    f"{shapes[name]}, got {values.dtype} with shape {values.shape}"
+                )
+        if self.back_nodes is not None and n > 0 and self.back_nodes.min() < 0:
+            raise ValueError(
+                "BoundarySegment.back_nodes contains negative indices "
+                "(must be 0-based and non-negative)"
+            )
+
+
+def _warn_land_data_lost(mesh: Mesh, step: str, result: str) -> None:
+    """Warn the caller of ``step`` if ``mesh`` has weir, pipe or periodic data."""
+    codes = sorted({int(seg.bc_type) for seg in mesh.boundaries if seg._has_land_data()})
+    if codes:
+        warnings.warn(
+            f"{step} drops the paired nodes, heights and coefficients of weir, pipe and periodic "
+            f"boundaries (IBTYPE {', '.join(map(str, codes))}). {result} does not contain them.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
+def _same_optional(
+    a: np.ndarray | None, b: np.ndarray | None, same: Callable[[np.ndarray, np.ndarray], bool]
+) -> bool:
+    """Compare two arrays that may both be ``None``."""
+    if a is None or b is None:
+        return a is b
+    return a.shape == b.shape and bool(same(a, b))
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,8 +277,9 @@ class Mesh:
     def equals(self, other: "Mesh", *, atol: float = 1e-10, rtol: float = 0.0) -> bool:
         """Tolerance-aware equality check for round-trip tests.
 
-        Connectivity (``elements``, per-segment BC labels and node ids)
-        is compared exactly; coordinates and bathymetry use
+        Connectivity (``elements``, per-segment BC labels, node ids and
+        paired nodes) is compared exactly; coordinates, bathymetry and the
+        heights and coefficients of weirs and pipes use
         ``np.allclose`` with the supplied tolerances. ``quality`` is
         ignored — it's a derived attribute and the round-trip path
         does not preserve it.
@@ -207,6 +311,13 @@ class Mesh:
             if int(a.bc_type) != int(b.bc_type):
                 return False
             if not np.array_equal(a.node_ids, b.node_ids):
+                return False
+            if not _same_optional(a.back_nodes, b.back_nodes, np.array_equal):
+                return False
+            close = functools.partial(np.allclose, atol=atol, rtol=rtol)
+            if not _same_optional(a.heights, b.heights, close):
+                return False
+            if not _same_optional(a.coeffs, b.coeffs, close):
                 return False
         return True
 
@@ -304,7 +415,9 @@ class Domain:
         Parameters
         ----------
         mesh : Mesh
-            Source mesh with nodes and elements.
+            Source mesh with nodes and elements. A domain cannot hold weir,
+            pipe or periodic boundary data; if the mesh has any, a
+            ``UserWarning`` says that it is dropped.
 
         Returns
         -------
@@ -325,6 +438,7 @@ class Domain:
             float(mesh.nodes[:, 0].max()),
             float(mesh.nodes[:, 1].max()),
         )
+        _warn_land_data_lost(mesh, "Domain.from_mesh", "A mesh generated from this domain")
 
         # Build SDF using:
         #  1. Dense-sampled boundary polyline for accurate distance (fixes #38 gradient spikes)
@@ -1686,6 +1800,8 @@ def triangulate(
         for seg in api_domain.bc_segments:
             if seg.node_ids.size > 0:
                 seg_max = int(np.max(seg.node_ids))
+                if seg.back_nodes is not None:
+                    seg_max = max(seg_max, int(np.max(seg.back_nodes)))
                 max_node_id = max(max_node_id, seg_max)
                 if seg_max >= len(nodes):
                     valid = False
