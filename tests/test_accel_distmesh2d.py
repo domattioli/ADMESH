@@ -27,6 +27,7 @@ _a = np.linspace(0, 2 * np.pi, 140, endpoint=False)
 _r = 1.0 + 0.25 * np.sin(5 * _a) + 0.05 * np.sin(17 * _a)
 COAST = np.column_stack([_r * np.cos(_a), _r * np.sin(_a)])  # more than 128 edges
 HOLE = 0.3 * np.column_stack([np.cos(_a[::-4]), np.sin(_a[::-4])])
+UTM = np.array([4e5, 4.1e6])
 # The outline visits (1, 1) twice, so two pinned nodes share one position.
 PINCHED = np.array([[0, 0], [2, 0], [1, 1], [2, 2], [0, 2], [1, 1]], dtype=float)
 
@@ -35,11 +36,38 @@ def _sizes(p):
     return 0.08 + 0.1 * np.abs(p[:, 0])
 
 
+def _spot(p):
+    """0.02 at one place inside COAST, up to 0.2 away from it."""
+    return np.clip(0.02 + 0.3 * np.hypot(p[:, 0] - 0.3, p[:, 1] - 0.2), 0.02, 0.2)
+
+
+def _spot_utm(p):
+    """``_spot`` in metres, for 100 * COAST at UTM coordinates."""
+    return 100.0 * _spot((p - UTM) / 100.0)
+
+
+def _spot_with_nan(p):
+    return np.where(p[:, 0] < -0.5, np.nan, _spot(p))
+
+
+# Sizes below ``h_max``: the solver runs with an ``h0`` smaller than ``h_max``.
+FINER = {
+    "spot": (_domain_from_polygon([COAST, HOLE]), {"h_max": 0.2, "size_field": _spot}),
+    "spot_h_min": (
+        _domain_from_polygon([COAST, HOLE]), {"h_max": 0.2, "h_min": 0.05, "size_field": _spot}
+    ),
+    "spot_nan": (_domain_from_polygon([COAST]), {"h_max": 0.2, "size_field": _spot_with_nan}),
+    # ``h_max`` alone needs no local origin at these coordinates, the smallest size does.
+    "spot_utm": (
+        _domain_from_polygon([100.0 * COAST + UTM]), {"h_max": 200.0, "size_field": _spot_utm}
+    ),
+}
 CASES = {
+    **FINER,
     "square": (_domain_from_polygon([SQUARE]), {"h_max": 0.11}),
     "coast_with_hole": (_domain_from_polygon([COAST, HOLE]), {"h_max": 0.12}),
     "pinched": (_domain_from_polygon([PINCHED]), {"h_max": 0.17}),
-    "utm": (_domain_from_polygon([100.0 * COAST + [4e5, 4.1e6]]), {"h_max": 13.0}),
+    "utm": (_domain_from_polygon([100.0 * COAST + UTM]), {"h_max": 13.0}),
     "size_field": (_domain_from_polygon([COAST]), {"h_max": 0.08, "size_field": _sizes}),
     "one_step": (_domain_from_polygon([COAST]), {"h_max": 0.15, "max_iter": 1}),
     **{name: (dom, {"h_max": 0.13}) for name, dom in MVP_DOMAINS.items()},
@@ -115,7 +143,7 @@ def test_user_distance_function_gets_the_ports_calls():
     assert all(np.array_equal(a, b) for a, b in zip(want, got))
 
 
-@pytest.mark.parametrize("case", ["coast_with_hole", "utm"])
+@pytest.mark.parametrize("case", ["coast_with_hole", "utm", *FINER])
 def test_polygon_domain_skips_distance_evaluations(case, monkeypatch):
     """Without this saving the loop has no point. UTM coordinates are moved to a
     local origin first, which must not hide the polygon distance."""

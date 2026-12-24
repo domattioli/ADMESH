@@ -137,7 +137,8 @@ def _instrument(path: str, step_fn):
     undo = []
 
     def patch(obj, name, new):
-        undo.append((obj, name, getattr(obj, name)))
+        # None: the C++ hook has no name to restore when the extension is not built
+        undo.append((obj, name, getattr(obj, name, None)))
         setattr(obj, name, new)
 
     patch(dm, "_delaunay", tm.wrap("delaunay", dm._delaunay))
