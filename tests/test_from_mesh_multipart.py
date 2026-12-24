@@ -151,6 +151,22 @@ def test_two_parts_that_touch_at_one_node_are_both_inside() -> None:
         assert (sdf(np.array([[1.5, 0.5], [0.5, 1.5]])) > 0).all()
 
 
+@pytest.mark.parametrize(
+    ("n_chain", "others"),
+    [(5, []), (10, [(20.0, 0.0, 1.0)])],
+    ids=["chain", "chain-beside-another-part"],
+)
+def test_ring_that_passes_many_pinch_nodes_is_not_lost(n_chain, others) -> None:
+    # Each square touches the next at one corner, so one ring runs through the
+    # whole chain and has more edges than the mesh has boundary nodes.
+    mesh = _grid_mesh([(float(k), float(k), 1.0) for k in range(n_chain)] + others)
+
+    domain = Domain.from_mesh(mesh)
+
+    assert (domain.sdf(_centroids(mesh)) < 0).all()
+    assert sum(seg.node_ids.size for seg in domain.bc_segments) == len(_boundary_edges(mesh))
+
+
 def test_hole_that_touches_the_outer_ring_at_one_node_stays_a_hole() -> None:
     # Unit cells of a 3 x 3 block, without the centre cell, whose corner node
     # (1, 1) is moved onto the outer ring at (0, 1).
