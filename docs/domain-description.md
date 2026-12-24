@@ -1,8 +1,6 @@
 # Domain descriptions
 
-Write down a simple coastal shape in a small JSON format, and ADMESH turns it into a mesh and a `fort.14` file. A person can write the format by hand. A language model can write it too.
-
-This is the offline half of "natural language to `fort.14`" ([issue #241](https://github.com/domattioli/ADMESH/issues/241)). ADMESH does not contain a model, does not call one, and needs no key or network for anything on this page.
+Write down a simple coastal shape in a small JSON format, and ADMESH turns it into a mesh and a `fort.14` file. A person or a language model can write the format. ADMESH does not contain a model, does not call one, and needs no key or network for anything on this page.
 
 ## Example
 
@@ -25,7 +23,7 @@ The text "a circular bay 10km wide with a barrier island to the east" can be wri
 }
 ```
 
-The text does not give the size of the island, its distance from the centre, or the edge length. Whoever writes the description must choose them. Here the island is 4 km long from north to south, 0.8 km wide, and 3 km east of the centre.
+The text does not give the size of the island, its distance from the centre, or the edge length, so the writer must choose them. Here the island is 4 km long from north to south, 0.8 km wide, and 3 km east of the centre.
 
 Save the example as `bay.json` and mesh it:
 
@@ -109,14 +107,14 @@ outer.diameter: missing; give a number, the full width of the circle (twice the 
 
 The field checks run first. The checks on the whole shape run once every field is right.
 
-## What the compiler does
+## How the mesh is made
 
-1. It converts every length to metres and rounds coordinates to the micrometre, which is what `fort.14` stores. The same shape in km and in m gives the same file.
+1. ADMESH converts every length to metres and rounds coordinates to the micrometre. The same shape in km and in m gives the same file.
 2. It draws circles and ellipses with straight edges of at most `h_max`, at least 8 per shape. The length and width stay exact. The area is a little smaller than that of the true curve.
 3. It builds an `admesh.Domain` and calls `admesh.triangulate` with a fixed seed. The same description gives the same bytes on the same machine and ADMESH build.
 4. It gives the outer boundary ADCIRC code 0 (mainland) and every other boundary code 1 (island with free slip). For an island without slip, replace its segment by one with code 11 (`BoundaryType.ISLAND_NO_SLIP`).
 
-The advisory quality gate of `triangulate` is off here, because a sharp corner in the outline limits triangle quality. Look at `mesh.quality.min()` before you use a mesh. For other meshing options, take the domain and call `triangulate` yourself:
+The quality gate of `triangulate` is off here. Look at `mesh.quality.min()` before you use a mesh. For other meshing options, take the domain and call `triangulate` yourself:
 
 ```python
 import admesh
@@ -145,29 +143,17 @@ mesh = mesh_from_description(data)
 ```
 
 - `description_from_text` checks each answer. It sends a bad answer back with the errors, up to `max_attempts` calls (3 by default, 5 at most). After that it raises `DescriptionError`.
-- It returns the description, not the mesh, so that a person can check the sizes the model chose.
-- There is no default provider. A call without one raises an error that says so.
+- There is no default provider. A call without one raises an error.
 - An error inside the provider, such as a lost connection, is passed on and not retried.
 - The text is limited to 4,000 characters.
-- An answer is only ever read as data. Nothing in it is run as code, opened as a file or fetched.
+- An answer is read as data only. Nothing in it is run, opened or fetched.
 
-## What is not done
+## Limits
 
-- No model provider, prompt or JSON schema for one.
 - No command line tool and no web page.
 - No water depth. `fort.14` gets a depth of 0 at every node.
 - No open ocean boundary. The whole outer boundary is mainland, so a tidal model needs its open boundary set by hand.
 - No inlets, channels, piers or shapes joined together. Draw them as a polygon.
 - No longitude and latitude. Coordinates are plain metres.
 
-The names on this page are in `admesh.description`. They are not in the top-level `admesh` namespace, because that namespace is covered by the version guarantee and this format can still change.
-
-## Open choices
-
-These need a decision before the text half is built.
-
-1. **Provider.** Which model service, or a local model, or several behind this same function.
-2. **Key.** Where the key lives: an environment variable on the user's machine, or a server that ADMESH runs. A key must never be in a web page.
-3. **Cost cap.** One request makes at most 5 calls and sends at most 4,000 characters of user text. A daily or per-user limit is still needed if ADMESH pays.
-4. **Where users meet it.** A command line tool, the web demo, or Python only.
-5. **Missing sizes.** Whether the model fills in sizes that the text leaves out, as in the example above, or asks the user for them.
+The names on this page are in `admesh.description`, which the version guarantee does not cover. The format can still change.

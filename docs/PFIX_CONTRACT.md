@@ -25,7 +25,3 @@ assert (mesh.nodes == (1.0, 0.5)).all(axis=1).any()
 - `pfix` holds coordinates only. If `Domain.bathymetry` is set, a fixed point gets its depth from there, like every node.
 
 With `boundary="fixed"`, the default, all vertices of the outline and of the islands are fixed points as well.
-
-## Tests
-
-`tests/test_from_polygon.py`, `tests/test_api_triangulate.py` and `tests/test_structural_fuzz.py` check the coordinates bit for bit.

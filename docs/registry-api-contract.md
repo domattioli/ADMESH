@@ -1,8 +1,7 @@
 # Registry API contract
 
-This document records the public contract between ADMESH and the Valence mesh API.
-From 1.0.5, ADMESH does not install or import any registry package.
-The client is `admesh/_registry_client.py` and uses only the standard library.
+How ADMESH uses the Valence mesh API. The client is `admesh/_registry_client.py`
+and uses only the standard library.
 
 ## Configuration
 
@@ -19,7 +18,7 @@ The client is `admesh/_registry_client.py` and uses only the standard library.
 | `GET /meshes/{name}` | fort.14 bytes | 401, 404, 429, 5xx |
 | `GET /meshes/{name}/hash` | JSON `{sha256}` | 401, 404, 429, 5xx |
 
-Each request has a 10 s timeout. The API allows 500 downloads per token per day.
+Each request has a 30 s timeout. The API allows 500 downloads per token per day.
 The payload must match `sha256`, or the mesh is rejected.
 
 ## Errors

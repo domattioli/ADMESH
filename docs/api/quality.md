@@ -1,7 +1,5 @@
 # Quality metrics
 
-Per-element quality computations.
-
 ## mesh_quality
 
 ::: admesh.mesh_quality

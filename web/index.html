@@ -186,8 +186,8 @@ footer { border-top: 1px solid var(--border); margin-top: var(--space-6); paddin
 </header>
 <main id="main" class="wrap">
   <h1>ADMESH mesh generator</h1>
-  <p>ADMESH builds triangular meshes for two-dimensional shallow-water models. It sizes the triangles from the shape of your domain, then moves the points until the triangles are even, using the DistMesh method with Delaunay triangulation.</p>
-  <p class="muted">The real ADMESH Python package runs in this page. Your files stay on your computer and are never uploaded.</p>
+  <p>ADMESH builds triangular meshes for two-dimensional shallow-water models. It sizes the triangles from the shape of your domain and places them with the DistMesh method.</p>
+  <p class="muted">The ADMESH Python package runs in this page. Your files stay on your computer.</p>
 
   <form id="mesh-form" class="card" novalidate>
     <h2>Mesh a domain</h2>
@@ -212,7 +212,7 @@ footer { border-top: 1px solid var(--border); margin-top: var(--space-6); paddin
 
     <div id="draw-panel" role="group" aria-labelledby="draw-heading" hidden>
       <h3 id="draw-heading">Draw a domain</h3>
-      <p class="muted">Click or tap to place the points of the outer boundary, then select the first point to close it. After that, each shape you draw inside the boundary is an island, which stays empty in the mesh. Drag a point to move it, or click it to select it. To use the keyboard, open "Type or edit coordinates" below the drawing.</p>
+      <p class="muted">Click or tap to place the points of the outer boundary, then select the first point to close it. Each shape you draw inside the boundary after that is an island, which stays empty in the mesh. Drag a point to move it, or click it to select it. To use the keyboard, open "Type or edit coordinates" below.</p>
       <label for="draw-scale">Units per grid square</label>
       <input type="number" id="draw-scale" step="any" min="0" inputmode="decimal" value="50" aria-describedby="draw-scale-help">
       <p class="muted" id="draw-scale-help">Use the unit your model uses, for example metres. The drawing area is now <span id="draw-area"></span>. h_min and h_max use the same unit.</p>
@@ -266,7 +266,7 @@ footer { border-top: 1px solid var(--border); margin-top: var(--space-6); paddin
     <canvas id="progress-canvas" width="900" height="600" role="img" aria-label="Live view of the mesh while the points move" hidden></canvas>
   </section>
   <section class="state" data-state="empty" hidden>
-    <p class="muted">Choose or draw a domain, then press Mesh. The mesh and its checks appear here.</p>
+    <p class="muted">Choose or draw a domain, then press Mesh.</p>
   </section>
   <section class="state error" data-state="error" role="alert" hidden>
     <p id="error-text"></p>
@@ -292,7 +292,7 @@ footer { border-top: 1px solid var(--border); margin-top: var(--space-6); paddin
 </main>
 <footer>
   <div class="wrap muted">
-    ADMESH is open source. Read the <a href="/docs/">documentation</a> for the method, the file formats and the Python package.
+    ADMESH is open source. See the <a href="/docs/">documentation</a>.
   </div>
 </footer>
 <script src="draw_geometry.js" defer></script>
