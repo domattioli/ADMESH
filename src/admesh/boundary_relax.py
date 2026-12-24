@@ -33,6 +33,7 @@ from __future__ import annotations
 from typing import Callable, Sequence
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 __all__ = ["relax_ring", "relax_rings", "ring_arclength"]
 
@@ -77,20 +78,50 @@ class _Ring:
              np.interp(s, self.cum, self.closed[:, 1])]
         )
 
+    def _foot(self, pts: np.ndarray, k) -> tuple[np.ndarray, np.ndarray]:
+        """(arc length, distance) of the point of segment ``k`` closest to each pt.
+
+        ``pts[..., 0]`` and ``k`` broadcast against each other.
+        """
+        a = self.closed[:-1][k]
+        d = self.closed[1:][k] - a
+        dd = (d ** 2).sum(axis=-1)
+        t = np.clip(((pts - a) * d).sum(axis=-1) / dd, 0.0, 1.0)
+        q = a + t[..., None] * d
+        return self.cum[k] + t * np.sqrt(dd), np.linalg.norm(pts - q, axis=-1)
+
     def project(self, pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return (arc length, distance) of the closest ring point per pt."""
         pts = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
-        a = self.closed[:-1]
-        d = self.closed[1:] - a
-        dd = (d ** 2).sum(axis=1)
-        w = pts[:, None, :] - a[None, :, :]
-        t = np.clip((w * d[None]).sum(axis=2) / dd[None], 0.0, 1.0)
-        q = a[None] + t[..., None] * d[None]
-        dist = np.linalg.norm(pts[:, None, :] - q, axis=2)
-        k = dist.argmin(axis=1)
-        idx = np.arange(len(pts))
-        s = self.cum[k] + t[idx, k] * np.sqrt(dd[k])
-        return s, dist[idx, k]
+        m = len(self.v)
+        out = np.empty((2, len(pts)))
+        # In blocks: all pairs at once took 9 GB for 1e4 points and segments.
+        size = max(2 ** 18 // m, 1)
+        for i in range(0, len(pts), size):
+            s, dist = self._foot(pts[i:i + size, None, :], np.arange(m))
+            k = dist.argmin(axis=1)[:, None]
+            out[0, i:i + size] = np.take_along_axis(s, k, axis=1)[:, 0]
+            out[1, i:i + size] = np.take_along_axis(dist, k, axis=1)[:, 0]
+        return out[0], out[1]
+
+    def project_near(self, pts: np.ndarray, within: float) -> np.ndarray:
+        """Arc lengths from ``project`` for the pts at most ``within`` off the ring.
+
+        Same values in the same order, but a pt is only compared with the
+        segments that can be that close to it.
+        """
+        pts = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+        mid = 0.5 * (self.closed[:-1] + self.closed[1:])
+        half = 0.5 * np.linalg.norm(np.diff(self.closed, axis=0), axis=1)
+        # Rounding errors are about 1e-16 of the largest coordinate.
+        slack = 1e-12 * np.abs(np.vstack([self.v, pts])).max()
+        near = cKDTree(pts).query_ball_point(mid, half + within + slack)
+        k = np.repeat(np.arange(len(mid)), [len(r) for r in near])
+        i = np.concatenate(near).astype(np.int64)
+        s, dist = self._foot(pts[i], k)
+        order = np.lexsort((k, dist, i))  # per pt the closest segment, ties to the lowest
+        order = order[np.unique(i[order], return_index=True)[1]]
+        return s[order[dist[order] <= within]]
 
 
 def _h_of(fh, xy: np.ndarray, h0: float) -> np.ndarray:
@@ -191,10 +222,7 @@ def relax_ring(
 
     # User pins lying on the ring.
     if pinned_points is not None and len(np.atleast_2d(pinned_points)):
-        ps, pd = R.project(np.atleast_2d(pinned_points))
-        for sv, dv in zip(ps, pd):
-            if dv > 1e-8 * max(L, 1.0):
-                continue
+        for sv in R.project_near(pinned_points, 1e-8 * max(L, 1.0)):
             j = int(np.argmin(np.abs(s - sv)))
             if abs(s[j] - sv) < 1e-12 * L:
                 pin[j] = True

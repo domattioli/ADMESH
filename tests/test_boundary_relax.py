@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
+import tracemalloc
 
 import numpy as np
 import pytest
 
 import admesh
+from admesh import boundary_relax
 from admesh.boundary_relax import relax_ring, relax_rings, ring_arclength
 from admesh.loaders import _domain_from_polygon
 
@@ -158,3 +160,60 @@ def test_fixed_mode_boundary_nodes_are_exactly_ring_nodes():
     assert (cKDTree(m.nodes).query(xy)[0] < 1e-9).all()  # no ring node lost
     assert (cKDTree(xy).query(m.nodes[bnd])[0] < 1e-9).all()  # no free boundary node
     assert len(bnd) == len(xy)
+
+
+def _project_all_pairs(ring, pts):
+    """Reference for ``_Ring.project``: every point against every segment at once."""
+    a, d = ring.closed[:-1], np.diff(ring.closed, axis=0)
+    dd = (d ** 2).sum(axis=1)
+    t = np.clip(((pts[:, None] - a) * d).sum(axis=2) / dd, 0.0, 1.0)
+    dist = np.linalg.norm(pts[:, None] - (a + t[..., None] * d), axis=2)
+    k, i = dist.argmin(axis=1), np.arange(len(pts))
+    return ring.cum[k] + t[i, k] * np.sqrt(dd[k]), dist[i, k]
+
+
+@pytest.mark.parametrize("origin", [(0.0, 0.0), (4e5, 4.1e6)])
+@pytest.mark.parametrize("shape", ["coast", "long_and_short", "pinched"])
+def test_ring_projection_equals_all_pairs(shape, origin):
+    """Bit for bit: the pinned nodes decide the whole mesh."""
+    a = np.linspace(0, 2 * np.pi, 600, endpoint=False)
+    r = 1 + 0.2 * np.sin(5 * a) + 0.03 * np.sin(41 * a)
+    coast = np.c_[r * np.cos(a), r * np.sin(a)]
+    verts = {
+        "coast": coast,
+        # One segment as long as the domain next to very short ones.
+        "long_and_short": np.vstack([[[-3.0, -3.0], [3.0, -3.0]], coast[:300]]),
+        # (1, 1) is on the outline twice: the first segment must win the tie.
+        "pinched": np.array([[0, 0], [2, 0], [1, 1], [2, 2], [0, 2], [1, 1]], dtype=float),
+    }[shape] * 100.0 + origin
+    ring = boundary_relax._Ring(boundary_relax._clean_ring(verts))
+    rng = np.random.default_rng(0)
+    on = ring.xy(rng.uniform(0, ring.L, 300))
+    within = 1e-8 * ring.L
+    pts = np.vstack([
+        verts[::-1], verts[:5], on,
+        on + within * rng.uniform(-2, 2, on.shape),  # on both sides of the limit
+        rng.uniform(verts.min(axis=0) - 50, verts.max(axis=0) + 50, (300, 2)),
+    ])
+    s, dist = _project_all_pairs(ring, pts)
+    got = ring.project(pts)
+    np.testing.assert_array_equal(got[0], s)
+    np.testing.assert_array_equal(got[1], dist)
+    near = dist <= within
+    assert 0 < near.sum() < len(pts) and (dist[~near] < 2 * within).any()
+    np.testing.assert_array_equal(ring.project_near(pts, within), s[near])
+
+
+def test_pinning_every_vertex_needs_little_memory():
+    """All pairs at once took 9 GB for a coast of 10,000 vertices."""
+    a = np.linspace(0, 2 * np.pi, 3000, endpoint=False)
+    ring = np.c_[np.cos(a), np.sin(a)]
+    tracemalloc.start()
+    try:
+        xy = relax_ring(ring, None, 0.1, pinned_points=ring, max_iter=1)
+        ring_arclength(ring, ring)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(xy) == len(ring)
+    assert peak < 1e8
