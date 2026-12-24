@@ -65,8 +65,13 @@ def test_the_foot_of_a_thin_spit_is_found_on_an_edge_along_the_coast() -> None:
 
 def test_a_domain_without_an_outline_is_checked_too() -> None:
     sdf = Domain.from_polygon(slit(0.01)).sdf
-    found = messages(Domain(sdf=sdf, bbox=(0, 0, 2, 1)), h_max=0.16, boundary="free")
-    assert any(GAP in m for m in found)
+    bare = Domain(sdf=sdf, bbox=(0, 0, 2, 1))
+    (message,) = messages(bare, h_max=0.16, boundary="free")
+    assert GAP in message and "Domain.from_polygon" in message
+    # "fixed" alone does not help such a domain, so the warning must not say that it does.
+    assert "or boundary='fixed'" not in message
+    fallback, message = messages(bare, h_max=0.16, boundary="fixed")
+    assert "no boundary ring" in fallback and GAP in message
 
 
 def test_the_place_is_given_in_the_coordinates_of_the_domain() -> None:

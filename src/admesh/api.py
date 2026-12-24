@@ -1515,11 +1515,13 @@ def _too_coarse(h0: float, seeded: bool, thinned: bool = False) -> ValueError:
     )
 
 
-def _warn_free_boundary(nodes, elements, sdf: Callable, bbox, origin) -> None:
+def _warn_free_boundary(nodes, elements, sdf: Callable, bbox, origin, outline: bool) -> None:
     """Warn if a mesh with a free boundary bridges a gap or leaves much of the domain empty."""
     from admesh._free_boundary import bridging_edges, covered_share
 
-    advice = "Use a smaller h_max or boundary='fixed'."
+    # Without an outline, boundary='fixed' falls back to the mode that warns here.
+    other = "boundary='fixed'" if outline else "a domain from Domain.from_polygon with boundary='fixed'"
+    advice = f"Use a smaller h_max or {other}."
     bridges = bridging_edges(nodes, elements, sdf)
     if len(bridges):
         x, y = nodes[bridges[0]].mean(axis=0) + (0.0 if origin is None else origin)
@@ -2243,7 +2245,7 @@ def triangulate(
     if not len(elements):
         raise _too_coarse(h0, initial_points is not None, thinned=simplify is not None)
     if ring_nodes is None:
-        _warn_free_boundary(nodes, elements, _sdf, port_domain.bbox, _origin)
+        _warn_free_boundary(nodes, elements, _sdf, port_domain.bbox, _origin, domain_pts is not None)
     if balance_valence:
         from scipy.spatial import cKDTree
 
