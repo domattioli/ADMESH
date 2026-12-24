@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -170,3 +172,22 @@ def test_same_mesh_as_port_enpac(pinned, force_step):
     args = (dom.sdf, lambda p: np.full(len(p), 1.0), 1.0, dom.bbox, pfix)
     kw = {"niter": 60}  # enough for several retriangulations
     _assert_same(port.distmesh2d(*args, **kw), accel.distmesh2d(*args, **kw))
+
+
+def test_same_mesh_without_numba_and_no_note():
+    """The loop needs no Numba, so a missing one changes nothing and warns about nothing."""
+    code = (
+        "import sys, os, warnings; sys.modules['numba'] = None; warnings.simplefilter('error')\n"
+        "import numpy as np, admesh\n"
+        "from admesh.loaders import _domain_from_polygon\n"
+        "a = np.linspace(0, 2 * np.pi, 40, endpoint=False)\n"
+        "dom = _domain_from_polygon([np.c_[np.cos(a), np.sin(a)]])\n"
+        "out = []\n"
+        "for switch in '01':\n"
+        "    os.environ['ADMESH_ACCEL'] = switch\n"
+        "    out.append(admesh.triangulate(dom, h_max=0.15, quality_gate=(0, 0)))\n"
+        "assert np.array_equal(out[0].nodes, out[1].nodes)\n"
+        "assert np.array_equal(out[0].elements, out[1].elements)\n"
+        "assert 'admesh._accel.distmesh2d' in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=120)
