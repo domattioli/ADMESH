@@ -1,14 +1,9 @@
-"""ADCIRC v55 fort.14 reader and writer (T023).
+"""ADCIRC v55 fort.14 reader and writer.
 
-Defined by ``specs/001-pythonize-and-fort14-integration/`` —
-``contracts/python-api.md`` (signatures) and ``data-model.md`` (entity
-shapes). Conversion conventions live strictly inside this module:
+Conversions:
 
 - 1-based fort.14 node IDs ↔ 0-based ``Mesh`` indices
 - depth (positive-down) on disk ↔ elevation (positive-up) in ``Mesh``
-
-Both conversions happen at this I/O boundary; nothing else in the
-package needs to know.
 
 The reader is a single-pass, line-oriented parser that raises
 :class:`Fort14ParseError` on the first malformed token. The writer is
@@ -533,7 +528,7 @@ def write_fort14(
     """Serialize ``mesh`` to ADCIRC v55 fort.14 format.
 
     Applies 0-based → 1-based index conversion and elevation → depth sign
-    flip. Coordinates are emitted with ``precision`` decimal places.
+    flip.
 
     Weirs, pipes and periodic boundaries are written with their paired nodes,
     heights and coefficients, at full precision. NVEL counts the paired nodes
@@ -551,13 +546,7 @@ def write_fort14(
         place and left open by the caller).
     precision : int, optional
         Number of decimal places for emitted coordinates (default ``10``, which is
-        about 0.01 mm in degrees).
-        Must be ``>= 1``.
-
-    Returns
-    -------
-    None
-        The mesh is written to ``path`` for its side effect.
+        about 0.01 mm in degrees). Must be ``>= 1``.
 
     Raises
     ------

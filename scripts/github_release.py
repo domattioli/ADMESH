@@ -74,7 +74,7 @@ def extract_version(arg_version: Optional[str]) -> Optional[str]:
 
     try:
         with open("pyproject.toml") as f:
-            match = re.search(r'version\s*=\s*["\']([^"\']+ )["\']', f.read())
+            match = re.search(r'^version\s*=\s*["\']([^"\']+)["\']', f.read(), re.MULTILINE)
             return match.group(1) if match else None
     except (IOError, OSError) as e:
         print(f"warning: failed to extract version from pyproject.toml: {e}", file=sys.stderr)
@@ -95,11 +95,11 @@ def detect_repo() -> Optional[str]:
 def extract_changelog_section(version: str) -> str:
     """Extract release notes for version from CHANGELOG.md."""
     try:
-        with open("CHANGELOG.md") as f:
+        with open("CHANGELOG.md", encoding="utf-8") as f:
             content = f.read()
 
         # Pattern: ## VERSION or ## [VERSION] or ## vVERSION
-        pattern = rf"^##\s+(?:\[?v?)?{re.escape(version)}(?:\])?.*?(?=^##\s|$)"
+        pattern = rf"^##\s+(?:\[?v?)?{re.escape(version)}(?:\])?.*?(?=^##\s|\Z)"
         match = re.search(pattern, content, re.MULTILINE | re.DOTALL)
 
         if match:

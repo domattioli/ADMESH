@@ -81,8 +81,8 @@ def extract_pyproject_data(project_root: str) -> Tuple[Optional[str], Optional[s
         pyproject = Path(project_root) / "pyproject.toml"
         content = pyproject.read_text()
 
-        name_match = re.search(r'name\s*=\s*["\']([^"\']+ )["\']', content)
-        version_match = re.search(r'version\s*=\s*["\']([^"\']+ )["\']', content)
+        name_match = re.search(r'^name\s*=\s*["\']([^"\']+)["\']', content, re.MULTILINE)
+        version_match = re.search(r'^version\s*=\s*["\']([^"\']+)["\']', content, re.MULTILINE)
 
         name = name_match.group(1) if name_match else None
         version = version_match.group(1) if version_match else None
@@ -112,26 +112,27 @@ def ensure_build(project_root: str) -> Tuple[bool, str]:
     return True, "Build complete"
 
 
+def distributions(project_root: str, pkg_name: str, version: str) -> list[str]:
+    """The wheels and the source archive of this version in dist/."""
+    # Build tools write the name in lower case and "-" as "_".
+    start = f"{pkg_name.replace('-', '_')}-{version}".lower()
+    files = (Path(project_root) / "dist").glob("*")
+    ends = tuple(start + end for end in ("-", ".tar.gz"))
+    return sorted(str(f) for f in files if f.name.lower().startswith(ends) and f.suffix in (".whl", ".gz"))
+
+
 def validate_distributions(project_root: str, pkg_name: str, version: str) -> Tuple[bool, str]:
     """Validate distribution files exist."""
-    dist_dir = Path(project_root) / "dist"
-
-    # Normalize package name (replace - with _)
-    normalized = pkg_name.replace("-", "_")
-
-    # Check for .whl and .tar.gz
-    wheels = list(dist_dir.glob(f"{normalized}-{version}-py3-none-any.whl"))
-    tarballs = list(dist_dir.glob(f"{pkg_name}-{version}.tar.gz"))
-
-    if not wheels and not tarballs:
+    files = distributions(project_root, pkg_name, version)
+    if not files:
         return False, f"No distributions found for {pkg_name} {version}"
 
-    return True, f"Found {len(wheels)} wheels, {len(tarballs)} tarballs"
+    return True, f"Found {len(files)} files"
 
 
 def upload_with_retry(project_root: str, pkg_name: str, version: str) -> Tuple[bool, str]:
     """Upload to PyPI with retry logic (2s, 4s, 8s backoff)."""
-    cmd = ["twine", "upload", f"dist/{pkg_name}-{version}*", "--skip-existing"]
+    cmd = ["twine", "upload", *distributions(project_root, pkg_name, version), "--skip-existing"]
 
     backoffs = [2, 4, 8]
     for attempt in range(len(backoffs) + 1):

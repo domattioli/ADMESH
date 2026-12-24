@@ -1,9 +1,7 @@
 """Mesh visualization, delegated to the ``chilmesh`` package.
 
-``admesh`` does not implement its own plotting; it converts a
-:class:`admesh.api.Mesh` to a :class:`chilmesh.CHILmesh` and calls that
-package's plot methods. ``chilmesh`` owns the matplotlib dependency. The
-``[viz]`` extra in ``pyproject.toml`` pulls ``chilmesh`` in.
+It converts a :class:`admesh.api.Mesh` to a :class:`chilmesh.CHILmesh` and
+calls that package's plot methods. The ``[viz]`` extra pulls ``chilmesh`` in.
 """
 
 from __future__ import annotations

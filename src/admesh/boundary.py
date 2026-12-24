@@ -1,4 +1,4 @@
-"""Backward-compatibility shim for spec 009 R3 reorg.
+"""Kept so that old imports work.
 
 The canonical source lives at `admesh._stages.boundary`. This stub re-exports
 the full module surface (including underscore-prefixed helpers used by

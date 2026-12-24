@@ -1,6 +1,6 @@
 # Domain I/O and Registry Integration
 
-ADMESH loads a mesh domain from a TOML file, a JSON file, a fort.14 mesh, or the registry. Each source returns a domain that `admesh.triangulate()` accepts. Meshes come through Valence.
+ADMESH loads a mesh domain from a TOML file, a JSON file, a fort.14 mesh, or the registry. `admesh.triangulate()` takes a file path, a registry name or a `Domain`.
 
 ## Quick Start
 
@@ -9,15 +9,12 @@ ADMESH loads a mesh domain from a TOML file, a JSON file, a fort.14 mesh, or the
 ```python
 import admesh
 
-# Load from TOML (Valence native format)
 mesh = admesh.triangulate("my_domain.toml", h_max=0.1)
-
-# Load from JSON
 mesh = admesh.triangulate("my_domain.json", h_max=0.1)
-
-# Extract boundary from existing mesh
 mesh = admesh.triangulate("existing_mesh.14", h_max=0.05)
 ```
+
+A name that ends in `.14`, has no folder and is not a local file is looked up in the registry. A mistyped file name therefore gives a registry error.
 
 ### Use coordinates in memory
 
@@ -38,7 +35,7 @@ mesh = admesh.triangulate(domain, h_max=0.25)
 4. Optional: draw islands inside the boundary in the same way. An island stays empty in the mesh.
 5. Press **Mesh**, then **Download fort.14**.
 
-You can drag a point, select and delete it, or undo a change. **Type or edit coordinates** does the same work from the keyboard. The page checks the drawing first and says in words what to fix, for example a boundary that crosses itself or an island that touches another one.
+You can drag a point, select and delete it, or undo a change. **Type or edit coordinates** does the same work from the keyboard. The page checks the drawing first and says what to fix, for example a boundary that crosses itself.
 
 The lower left corner of the drawing area is (0, 0). The fort.14 file has zero depth. The outer coast has ADCIRC code 0 and every island has code 1 ([boundary codes](api/io.md#boundary-codes-of-generated-meshes)). Set the depths and any open boundary before you run a model.
 
@@ -49,39 +46,17 @@ mesh = admesh.triangulate("drawn-domain.json", h_max=60)
 mesh.to_fort14("drawn-domain.14")
 ```
 
-### Load from the registry
-
-See [Registry Integration](#registry-integration) for setup.
-
-```python
-import admesh
-
-# List available domains
-domains = admesh.list_available_domains()
-for mesh_id, desc in domains.items():
-    print(f"{mesh_id}: {desc}")
-
-# Load by mesh_id (auto-detects registry)
-mesh = admesh.triangulate("rectangular_mesh_triangle1.14", h_max=0.1)
-
-# Or use explicit registry loader
-domain = admesh.load_domain_from_registry("rectangular_mesh_triangle1.14")
-mesh = admesh.triangulate(domain, h_max=0.1)
-```
-
 ## File Format Specifications
 
-### TOML Format (Recommended)
-
-TOML is the native ADMESH format. It is human-readable and widely supported.
+### TOML Format
 
 File `domain.toml`:
 
 ```toml
 [domain]
-name = "BaranjaHill"
-description = "NOAA HSOFS Atlantic Hurricane Surge Model domain"
-bbox = [-85.0, 20.0, -60.0, 40.0]
+name = "example"
+description = "Rectangle with one island"
+bbox = [-85.0, 20.0, -60.0, 40.0]  # optional, computed from the rings; must hold the whole outline
 
 # Outer boundary ring (required)
 [[domain.rings]]
@@ -108,7 +83,7 @@ coords = [[-85.0, 20.0], [-60.0, 40.0]]
 # Metadata (optional)
 [metadata]
 version = "1"
-contributed_by = "NOAA"
+contributed_by = "Your name"
 license = "CC-BY-4.0"
 source_url = "https://example.org/your-domain-source"
 ```
@@ -117,12 +92,11 @@ Load it with:
 
 ```python
 domain = admesh.load_domain_from_toml("domain.toml")
-mesh = admesh.triangulate(domain, h_max=0.1)
 ```
 
 ### JSON Format
 
-JSON is a universal, portable format. Its structure matches TOML, without the metadata section.
+JSON holds the same fields at the top level. Each ring is a list of points, and there is no metadata section.
 
 File `domain.json`:
 
@@ -142,32 +116,20 @@ Load it with:
 
 ```python
 domain = admesh.load_domain_from_json("domain.json")
-mesh = admesh.triangulate(domain, h_max=0.1)
 ```
 
 ### Fort.14 Format
 
-The loader extracts the domain boundary from ADCIRC v55 fort.14 mesh files. Use it to re-triangulate at a different resolution, to refine or coarsen a mesh, and to validate a domain.
-
-Load it with:
+The loader takes the domain boundary from an ADCIRC v55 fort.14 mesh, so that you can mesh it again at another resolution:
 
 ```python
-# Extract boundary from existing mesh
 domain = admesh.load_domain_from_fort14("existing_mesh.14")
 
-# Re-triangulate at coarser resolution
 coarse_mesh = admesh.triangulate(domain, h_max=0.5)
-
-# Or at finer resolution
 fine_mesh = admesh.triangulate(domain, h_max=0.02)
 ```
 
-The loader extracts:
-
-- The outer boundary polygon, from the first land boundary segment.
-- Interior islands (holes), from additional segments.
-- The bounding box, computed from node coordinates.
-- Corner vertices, marked as fixed points.
+The rings come from the edges of the mesh, not from the boundary lists in the file. A ring inside another one is an island. A mesh in several separate parts keeps all its parts.
 
 The file may end after its elements, or after a count of zero open boundaries. `read_fort14` then takes the boundaries from the edges of the mesh and warns.
 
@@ -182,91 +144,31 @@ Registry access calls the Valence HTTP API. No extra package is needed.
 
 Without a token, registry calls raise `RegistryAuthError` and make no network request.
 
-### Discovering Domains
-
 ```python
 import admesh
 
-# List all available mesh names (values are empty strings)
-domains = admesh.list_available_domains()
-print(f"Available meshes: {len(domains)}")
+# List the mesh names (the values of the dictionary are empty strings).
+print(list(admesh.list_available_domains()))
 
-# Fetch domain metadata
-domain, meta = admesh.load_domain_with_metadata("rectangular_mesh_triangle1.14")
-# Metadata holds the name and the content hash.
-print(f"Name: {meta['name']}")
-print(f"sha256: {meta['sha256']}")
-```
-
-### Loading from the registry
-
-Three methods load a registry domain.
-
-```python
-import admesh
-
-# Method 1: Direct registry load
+# Load a domain.
 domain = admesh.load_domain_from_registry("rectangular_mesh_triangle1.14")
 mesh = admesh.triangulate(domain, h_max=0.1)
 
-# Method 2: Auto-detect (string without path separators)
+# The same in one step.
 mesh = admesh.triangulate("rectangular_mesh_triangle1.14", h_max=0.1)
 
-# Method 3: With metadata
+# With metadata: the name and the content hash.
 domain, meta = admesh.load_domain_with_metadata("rectangular_mesh_triangle1.14")
-mesh = admesh.triangulate(domain, h_max=0.1)
-print(f"sha256: {meta['sha256']}")
-```
-
-## Complete Example
-
-```python
-import admesh
-import numpy as np
-
-# Load domain from registry
-domain = admesh.load_domain_from_registry("rectangular_mesh_triangle1.14")
-
-# Triangulate with custom parameters
-mesh = admesh.triangulate(
-    domain,
-    h_max=0.15,  # Target edge length
-    seed=42,  # Reproducible randomness
-)
-
-# Save the mesh
-admesh.write_fort14(mesh, "output_mesh.14")
-
-# Inspect mesh quality
-print(f"Nodes: {mesh.n_nodes}")
-print(f"Elements: {mesh.n_elements}")
-print(f"Quality: {mesh.quality}")
-
-# Re-triangulate boundary at finer resolution
-finer_mesh = admesh.triangulate(domain, h_max=0.05)
-print(f"Finer mesh: {finer_mesh.n_nodes} nodes")
+print(meta["name"], meta["sha256"])
 ```
 
 ## Conventions
 
-### Coordinate system
-
 - Coordinates are (x, y) pairs, typically longitude/latitude for geographic domains.
-- Indexing is 0-based (Python convention, not MATLAB 1-based).
-- Bbox format is (xmin, ymin, xmax, ymax).
-
-### Signed distance function (SDF)
-
-- Negative: inside the domain.
-- Positive: outside the domain.
-- Zero: on the boundary.
-- Shapely constructs it from the polygon rings.
-
-### Fixed points
-
-- Fixed points are pinned vertices the triangulator must preserve.
-- They suit re-entrant corners and domain features.
-- They are optional. Omit them if you do not need them.
+- Node indices are 0-based.
+- The bounding box is (xmin, ymin, xmax, ymax). The default `h_max` is its diagonal divided by 20.
+- The signed distance is negative inside the domain, positive outside and zero on the boundary.
+- [Fixed points](PFIX_CONTRACT.md) are optional.
 
 ## Error Handling
 
@@ -296,23 +198,15 @@ except admesh.registry.RegistryUnavailableError:
     print("Registry API unavailable")
 ```
 
-## Migration from admesh.domains
+`triangulate()` raises `ValueError` when a TOML or JSON file is missing.
 
-The hardcoded test domains stay available:
+## Built-in test domains
+
+`admesh.domains` holds test shapes as signed distance functions. Except for `NOTCHED_RECTANGLE` they have no ring, so `triangulate` warns and uses a free boundary:
 
 ```python
 import admesh.domains
 
-# Legacy access
 domain_obj = admesh.domains.UNIT_SQUARE
-# Convert to new format
 domain = admesh.Domain(sdf=domain_obj.fd, bbox=domain_obj.bbox)
 ```
-
-New code should use the file-based or registry-based loaders.
-
-## See Also
-
-- Meshes and domains come through Valence.
-- `admesh.api.Domain`: the Domain dataclass documentation.
-- `admesh.triangulate()`: the main triangulation function.

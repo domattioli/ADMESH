@@ -1,7 +1,6 @@
 # Size-field composition
 
-Compose multiple per-point edge-length contributions into a single
-`SizeFieldFn` suitable for passing to `triangulate(size_field=...)`.
+Combine several edge-length functions into one for `triangulate(size_field=...)`.
 
 ## SizeFieldFn
 

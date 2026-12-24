@@ -1,6 +1,6 @@
 """Gmsh ``.msh`` (ASCII v2.2) reader and writer.
 
-Sibling format to :mod:`admesh.fort14` (issue #5). Gmsh and ADCIRC share
+Sibling format to :mod:`admesh.fort14`. Gmsh and ADCIRC share
 the same node + triangle-element model; Gmsh *physical groups* play the
 role fort.14's IBTYPE codes play for boundary labelling.
 
@@ -476,13 +476,7 @@ def write_msh(
         place and left open by the caller).
     precision : int, optional
         Number of decimal places for emitted coordinates (default ``10``, which is
-        about 0.01 mm in degrees).
-        Must be ``>= 1``.
-
-    Returns
-    -------
-    None
-        The mesh is written to ``path`` for its side effect.
+        about 0.01 mm in degrees). Must be ``>= 1``.
 
     Raises
     ------
@@ -493,7 +487,8 @@ def write_msh(
     -----
     UserWarning
         If the mesh has weir, pipe or periodic boundary data. A ``.msh`` file
-        keeps the boundary code and the node ids of such a segment only.
+        keeps the boundary code and the node ids of such a segment only. Also
+        if a depth is NaN or infinite; it is written as it is.
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")

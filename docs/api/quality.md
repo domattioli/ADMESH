@@ -1,7 +1,5 @@
 # Quality metrics
 
-Per-element quality computations.
-
 ADMESH uses its own measure, `mesh_quality`: twice the inradius over the
 circumradius. VTK and ParaView give the inverse of it under the name "radius ratio".
 `quality_measures` gives the skew quality and the scaled Jacobian, which other mesh tools report

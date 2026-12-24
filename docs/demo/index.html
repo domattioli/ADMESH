@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ADMESH — Interactive DistMesh Demo</title>
+<title>ADMESH — DistMesh demo</title>
 <style>
   :root {
     --bg: #263238;          /* blue-grey slate, matches mkdocs-material */
@@ -63,10 +63,11 @@
 <body>
 <header>
   <div class="wrap" style="padding-bottom:0">
-    <h1>ADMESH — Interactive DistMesh Demo <span class="badge">prototype</span></h1>
-    <p>Watch the DistMesh force-equilibration solver relax a point cloud into a
-       high-quality unstructured triangular mesh, iteration by iteration. Frames
-       are pre-computed by the real <code>admesh</code> pipeline.</p>
+    <h1>ADMESH — DistMesh demo <span class="badge">prototype</span></h1>
+    <p>Watch the DistMesh solver relax a point cloud into a triangular mesh, iteration
+       by iteration. The stored frames come from the <code>admesh</code> package.
+       "Compute in browser" runs a shorter solver written for this page. h<sub>min</sub>,
+       h<sub>max</sub> and g apply only there; the seamount domain uses h<sub>min</sub> only.</p>
   </div>
 </header>
 
@@ -87,33 +88,33 @@
       </select>
     </div>
     <div>
-      <label for="inp-hmin">h<sub>min</sub> <span class="badge" title="Phase 2: in-browser compute will use this">phase 2</span></label>
+      <label for="inp-hmin">h<sub>min</sub></label>
       <input type="number" id="inp-hmin" value="0.05" min="0.01" max="0.5" step="0.01"
              style="width:5.5rem;background:#37474f;color:var(--fg);border:1px solid var(--edge);border-radius:6px;padding:.5rem .6rem;font-size:.9rem">
     </div>
     <div>
-      <label for="inp-hmax">h<sub>max</sub> <span class="badge" title="Phase 2: in-browser compute will use this">phase 2</span></label>
+      <label for="inp-hmax">h<sub>max</sub></label>
       <input type="number" id="inp-hmax" value="0.25" min="0.05" max="1.0" step="0.01"
              style="width:5.5rem;background:#37474f;color:var(--fg);border:1px solid var(--edge);border-radius:6px;padding:.5rem .6rem;font-size:.9rem">
     </div>
     <div>
-      <label for="inp-g">g (gradient) <span class="badge" title="Phase 2: in-browser compute will use this">phase 2</span></label>
+      <label for="inp-g">g (gradient)</label>
       <input type="number" id="inp-g" value="0.20" min="0.05" max="1.0" step="0.01"
              title="Size growth rate: 0 = uniform mesh, higher = coarser elements away from center"
              style="width:5.5rem;background:#37474f;color:var(--fg);border:1px solid var(--edge);border-radius:6px;padding:.5rem .6rem;font-size:.9rem">
     </div>
     <div style="align-self:flex-end;display:flex;gap:.5rem;flex-wrap:wrap">
-      <button id="play" class="primary">▶ Play</button>
-      <button id="restart">⟲ Restart</button>
+      <button id="play" class="primary">Play</button>
+      <button id="restart">Restart</button>
     </div>
     <div id="draw-controls" style="align-self:flex-end;display:none;gap:.5rem;flex-wrap:wrap">
-      <button id="close-poly" style="background:#66bb6a;color:#0d1b24;border-color:#66bb6a;font-weight:600">✓ Close polygon</button>
-      <button id="clear-draw">✗ Clear</button>
+      <button id="close-poly" style="background:#66bb6a;color:#0d1b24;border-color:#66bb6a;font-weight:600">Close polygon</button>
+      <button id="clear-draw">Clear</button>
     </div>
     <div style="align-self:flex-end">
-      <button id="btn-compute" style="background:#5c6bc0;border-color:#5c6bc0;color:#fff;font-weight:600">⚡ Compute in browser</button>
-      <button id="btn-stop" style="background:#ef5350;border-color:#ef5350;color:#fff;font-weight:600;display:none">⏹ Stop</button>
-      <span id="compute-status" style="display:block;font-size:.72rem;color:var(--muted);text-align:center;margin-top:.15rem">phase 2 — click to load</span>
+      <button id="btn-compute" style="background:#5c6bc0;border-color:#5c6bc0;color:#fff;font-weight:600">Compute in browser</button>
+      <button id="btn-stop" style="background:#ef5350;border-color:#ef5350;color:#fff;font-weight:600;display:none">Stop</button>
+      <span id="compute-status" style="display:block;font-size:.72rem;color:var(--muted);text-align:center;margin-top:.15rem">click to load Python, NumPy and SciPy (more than 8 MB)</span>
     </div>
   </div>
 
@@ -147,7 +148,7 @@
 
   <footer>
     <h3>Citation</h3>
-    <p class="cite">If you use ADMESH, please cite both the algorithm paper and the archived software release.</p>
+    <p class="cite">If you use ADMESH, please cite the paper and the software release.</p>
     <p class="cite"><strong>Algorithm</strong> — Conroy, C. J., Kubatko, E. J., &amp; West, D. W. (2012).
       ADMESH: an advanced, automatic unstructured mesh generator for shallow water models.
       <em>Ocean Dynamics</em>, 62(10), 1503–1517.
@@ -381,7 +382,7 @@ function loop(ts) {
 
 function setPlaying(p) {
   playing = p;
-  playBtn.textContent = p ? "⏸ Pause" : "▶ Play";
+  playBtn.textContent = p ? "Pause" : "Play";
   if (p) { if (frameIdx >= current.frames.length - 1) frameIdx = 0; lastTs = 0; requestAnimationFrame(loop); }
 }
 
@@ -436,7 +437,7 @@ function renderDraw() {
     mctx.fillText(hint, w/2, 10);
   } else {
     mctx.fillStyle = "rgba(102,187,106,0.85)";
-    mctx.fillText("Polygon closed  ·  Phase 2 in-browser compute will mesh this domain", w/2, 10);
+    mctx.fillText("Polygon closed  ·  press Compute in browser to mesh it", w/2, 10);
   }
   if (drawVerts.length === 0) { mctx.restore(); return; }
   // polygon edges
@@ -481,7 +482,7 @@ function closePoly() {
   document.getElementById("sIter").textContent = "—";
   document.getElementById("sElems").textContent = "—";
   document.getElementById("sQmin").textContent = "—";
-  document.getElementById("sQmean").textContent = "phase 2 required";
+  document.getElementById("sQmean").textContent = "—";
   frameLabel.textContent = "—";
   renderDraw();
 }
@@ -498,7 +499,7 @@ function enterDrawMode() {
   document.getElementById("sNodes").textContent = "0 vertices";
   document.getElementById("sElems").textContent = "—";
   document.getElementById("sQmin").textContent = "—";
-  document.getElementById("sQmean").textContent = "phase 2 required";
+  document.getElementById("sQmean").textContent = "—";
   frameLabel.textContent = "—";
   renderDraw();
 }
@@ -760,7 +761,7 @@ elif _domain_key == 'seamount':
              float(_pts[:,0].max()+_margin), float(_pts[:,1].max()+_margin))
     _boundary = [_verts_list]
 else:
-    raise ValueError(f'Domain {_domain_key!r} not supported in Phase 2')
+    raise ValueError(f'Domain {_domain_key!r} not supported')
 
 def _fh(p):
     p = np.atleast_2d(p)
@@ -841,7 +842,7 @@ async function ensurePyodide() {
   pyodideInstance = await loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v0.27.0/full/" });
   setComputeStatus("Loading numpy + scipy…");
   await pyodideInstance.loadPackage(["numpy", "scipy"]);
-  setComputeStatus("Pyodide ready ✓");
+  setComputeStatus("Pyodide ready");
   pyodideLoading = false;
   return pyodideInstance;
 }
@@ -939,7 +940,7 @@ async function runCompute() {
     if (isStopped) {
       setComputeStatus(`Stopped — ${current.frames.length > 0 ? current.frames.length + ' frames' : 'no frames'}`);
     } else {
-      setComputeStatus(`Done ✓ — ${data.n_nodes} nodes, q_mean=${data.q_mean}`);
+      setComputeStatus(`Done — ${data.n_nodes} nodes, q_mean=${data.q_mean}`);
     }
   } catch (err) {
     const msg = err.message || String(err);

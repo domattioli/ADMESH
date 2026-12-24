@@ -1,6 +1,6 @@
 # Public API
 
-`triangulate()` is the entry point. The package also ships the surrounding workflow. Every name below is exported in `admesh.__all__`.
+Every name below is exported in `admesh.__all__`.
 
 | Need | Call | Notes |
 |---|---|---|

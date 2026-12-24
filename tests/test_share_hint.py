@@ -15,7 +15,7 @@ def _reset(monkeypatch):
 def test_hint_emitted_once(capsys):
     maybe_log_share_hint()
     maybe_log_share_hint()
-    assert capsys.readouterr().err.count("valence-intake") == 1
+    assert capsys.readouterr().err.count("docs/share-your-mesh.md") == 1
 
 
 def test_hint_suppressed_by_env(capsys, monkeypatch):
@@ -35,4 +35,4 @@ def test_write_fort14_emits_hint_once(capsys, tmp_path):
     )
     write_fort14(mesh, tmp_path / "a.14")
     write_fort14(mesh, tmp_path / "b.14")
-    assert capsys.readouterr().err.count("valence-intake") == 1
+    assert capsys.readouterr().err.count("docs/share-your-mesh.md") == 1
