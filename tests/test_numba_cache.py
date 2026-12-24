@@ -35,7 +35,7 @@ from admesh._stages.mesh_size import solve_iter
 h = np.full((12, 12), 1.0)
 h[6, 6] = 0.1
 assert solve_iter(h, np.zeros_like(h), 1.0, 0.1, 0.2, 0.1)[6, 7] < 0.2
-if numba.config.CACHE_DIR:
+if numba.config.CACHE_DIR and hasattr(os, "getuid"):  # Windows has no such bits
     assert os.stat(numba.config.CACHE_DIR).st_mode & 0o077 == 0
 print(numba.config.CACHE_DIR, bool(numba.config.DISABLE_JIT))
 """
