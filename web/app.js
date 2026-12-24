@@ -1,5 +1,5 @@
 /* ADMESH browser app: form handling, canvas drawing and downloads.
-   All meshing happens in worker.js. */
+   All meshing happens in worker.js. The "Draw a domain" panel is in draw_panel.js. */
 (function () {
   "use strict";
 
@@ -14,17 +14,23 @@
   const progressCanvas = $("progress-canvas");
   const STATES = ["loading", "empty", "error", "ready"];
   const DOMAIN_EXTENSIONS = [".json", ".toml", ".14"];
+  const DRAWING_NAME = "drawn-domain";
 
   let runtimeReady = false;
   let busy = false;
   let last = null;
+  let lastName = "mesh"; /* download name of the mesh on show */
+  let pendingName = "mesh"; /* download name of the mesh being made */
   let examples = [];
   let example = null; /* {entry, text} while an example is chosen */
   let exampleRequest = 0;
+  let drawingActive = false; /* true while the drawing is the domain source */
+  let drawingError = false; /* true while the error on show is about the drawing */
   let latestFrame = null;
   let frameAnimId = null;
 
   function setState(name) {
+    drawingError = false;
     STATES.forEach((s) => {
       const el = document.querySelector('[data-state="' + s + '"]');
       el.hidden = s !== name;
@@ -38,7 +44,7 @@
   }
 
   function refreshButton() {
-    button.disabled = !runtimeReady || busy || (fileInput.files.length === 0 && !example);
+    button.disabled = !runtimeReady || busy || (fileInput.files.length === 0 && !example && !drawingActive);
   }
 
   function hasDomainExtension(name) {
@@ -60,8 +66,9 @@
     try { localStorage.setItem("dvs-theme", next); } catch (e) { /* storage blocked */ }
     paintToggle();
     draw();
+    drawPanel.redraw();
   });
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { paintToggle(); draw(); });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { paintToggle(); draw(); drawPanel.redraw(); });
   paintToggle();
 
   /* ---- worker messages ---- */
@@ -88,6 +95,7 @@
     } else if (msg.type === "result") {
       busy = false;
       last = msg.result;
+      lastName = pendingName;
       latestFrame = null;
       progressCanvas.hidden = true;
       showResult(last);
@@ -109,13 +117,21 @@
   /* ---- form ---- */
   function clearExample() {
     exampleRequest += 1;
+    /* The example's sizes fit only the example, so do not carry them over. */
+    if (example && $("h-min").value === String(example.entry.h_min) && $("h-max").value === String(example.entry.h_max)) {
+      $("h-min").value = "";
+      $("h-max").value = "";
+    }
     example = null;
     exampleSelect.value = "";
     exampleNote.textContent = "";
   }
 
   fileInput.addEventListener("change", () => {
-    if (fileInput.files.length > 0) clearExample();
+    if (fileInput.files.length > 0) {
+      clearExample();
+      useDrawing(false);
+    }
     refreshButton();
     const file = fileInput.files[0];
     if (file && !hasDomainExtension(file.name)) {
@@ -175,6 +191,7 @@
     if (request !== exampleRequest) return;
     example = { entry, text };
     fileInput.value = "";
+    useDrawing(false);
     $("h-min").value = entry.h_min;
     $("h-max").value = entry.h_max;
     exampleNote.textContent = entry.attribution;
@@ -182,11 +199,44 @@
     refreshButton();
   });
 
+  /* ---- drawing ---- */
+  const drawPanel = createDrawPanel(() => {
+    if (drawingError) setState(busy || !runtimeReady ? "loading" : last ? "ready" : "empty");
+  });
+
+  function useDrawing(on) {
+    drawingActive = on;
+    $("draw-panel").hidden = !on;
+    $("draw-button").setAttribute("aria-expanded", String(on));
+    $("draw-button").textContent = on ? "Hide the drawing" : "Draw a domain";
+    if (on) {
+      clearExample();
+      fileInput.value = "";
+      drawPanel.refresh();
+    }
+    refreshButton();
+  }
+  $("draw-button").addEventListener("click", () => useDrawing(!drawingActive));
+  $("draw-download").addEventListener("click", () => {
+    const problem = drawPanel.problem();
+    if (problem) showDrawingError(problem);
+    else download(DRAWING_NAME + ".json", drawPanel.json(DRAWING_NAME));
+  });
+
+  function showDrawingError(message) {
+    showError(message);
+    drawingError = true;
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const file = example ? null : fileInput.files[0];
-    const name = example ? example.entry.file : file && file.name;
-    if ((!file && !example) || busy || !runtimeReady) return;
+    const file = example || drawingActive ? null : fileInput.files[0];
+    const name = drawingActive ? DRAWING_NAME + ".json" : example ? example.entry.file : file && file.name;
+    if (!name || busy || !runtimeReady) return;
+    if (drawingActive && drawPanel.problem()) {
+      showDrawingError(drawPanel.problem());
+      return;
+    }
     if (!hasDomainExtension(name)) {
       showError("'" + name + "' is not a domain file. Upload a .json, .toml or fort.14 file. Registry names are not looked up in the browser.");
       return;
@@ -201,12 +251,13 @@
       return;
     }
     busy = true;
+    pendingName = example ? example.entry.id : name.replace(/\.[^.]+$/, "") || "mesh";
     refreshButton();
     latestFrame = null;
     progressCanvas.hidden = true;
     $("status-text").textContent = "Reading file";
     setState("loading");
-    const text = example ? example.text : await file.text();
+    const text = drawingActive ? drawPanel.json(DRAWING_NAME) : example ? example.text : await file.text();
     worker.postMessage({ type: "mesh", name, text, hMin, hMax });
   });
 
@@ -329,13 +380,8 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  function baseName() {
-    if (example) return example.entry.id;
-    const file = fileInput.files[0];
-    return file ? file.name.replace(/\.[^.]+$/, "") || "mesh" : "mesh";
-  }
-  $("download-fort14").addEventListener("click", () => last && download(baseName() + ".14", last.fort14));
-  $("download-msh").addEventListener("click", () => last && download(baseName() + ".msh", last.msh));
+  $("download-fort14").addEventListener("click", () => last && download(lastName + ".14", last.fort14));
+  $("download-msh").addEventListener("click", () => last && download(lastName + ".msh", last.msh));
 
   setState("loading");
   loadExamples();

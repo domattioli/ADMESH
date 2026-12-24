@@ -17,6 +17,7 @@ deterministic — given the same ``Mesh``, emits byte-identical output.
 
 from __future__ import annotations
 
+import io
 import os
 from typing import TYPE_CHECKING, Iterator
 
@@ -27,7 +28,7 @@ from admesh.boundary_types import BoundaryType
 from admesh.share_hint import maybe_log_share_hint
 
 if TYPE_CHECKING:
-    from typing import TextIO
+    from typing import BinaryIO, TextIO
 
 __all__ = ["Fort14ParseError", "read_fort14", "write_fort14"]
 
@@ -76,10 +77,15 @@ class _Cursor:
         self._iter = iter(self._lines)
         self.line_no = 0
 
-    def next_line(self, expected: str) -> str:
+    def next_line(self, expected: str, *, keep_blank: bool = False) -> str:
+        """Next line that is not blank, as Fortran's ``READ(14,*)`` takes it."""
         try:
             self.line_no += 1
-            return next(self._iter)
+            line = next(self._iter)
+            while not (keep_blank or line.strip()):
+                self.line_no += 1
+                line = next(self._iter)
+            return line
         except StopIteration:
             raise Fort14ParseError(self.line_no, expected, "<EOF>") from None
 
@@ -94,32 +100,60 @@ def _parse_int(token: str, cursor: _Cursor, expected: str) -> int:
         raise cursor.fail(expected, token) from None
 
 
+def _parse_count(token: str, cursor: _Cursor, expected: str) -> int:
+    count = _parse_int(token, cursor, expected)
+    if count < 0:
+        raise cursor.fail(f"non-negative {expected}", token)
+    return count
+
+
 def _parse_float(token: str, cursor: _Cursor, expected: str) -> float:
     try:
         return float(token)
     except (TypeError, ValueError):
+        pass
+    try:
+        # Fortran double precision: 1.5D+01.
+        return float(token.upper().replace("D", "E"))
+    except (AttributeError, ValueError):
         raise cursor.fail(expected, token) from None
 
 
 def _open_text(
-    path: "str | os.PathLike[str] | TextIO",
-) -> tuple["Iterator[str]", "object | None"]:
-    """Return a line iterator and a handle to close (or None for buffers)."""
+    path: "str | os.PathLike[str] | TextIO | BinaryIO",
+) -> tuple["Iterator[str]", io.StringIO]:
+    """Return a line iterator and the internal buffer to close.
+
+    Only the numbers in a mesh file are ASCII by definition; titles and
+    comments are free text. Bytes that are not UTF-8 are read as Latin-1,
+    which accepts every byte. Only line ends separate lines, unlike
+    ``str.splitlines``, which also breaks on form feeds and on 0x85.
+    """
+    data: str | bytes
     if hasattr(path, "read"):
-        text = path.read()
-        if isinstance(text, bytes):
-            text = text.decode("utf-8")
-        return iter(text.splitlines()), None
-    fh = open(os.fspath(path), encoding="utf-8")
-    return (line.rstrip("\n") for line in fh), fh
+        data = path.read()
+    else:
+        with open(os.fspath(path), "rb") as fh:
+            data = fh.read()
+    if isinstance(data, bytes):
+        raw = data
+        try:
+            data = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            data = raw.decode("latin-1")
+    buffer = io.StringIO(data, newline=None)
+    return (line.rstrip("\n") for line in buffer), buffer
 
 
-def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
+def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
     """Parse an ADCIRC v55 fort.14 file into a :class:`Mesh`.
 
     Applies 1-based → 0-based index conversion and depth → elevation sign
     flip. Unmapped IBTYPE codes are preserved as plain ``int`` values in
     :attr:`BoundarySegment.bc_type`.
+
+    After the title, blank lines are skipped and ``D`` is accepted as an
+    exponent letter, as in the Fortran list-directed reads of ADCIRC.
 
     Raises
     ------
@@ -130,7 +164,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
     lines, handle = _open_text(path)
     try:
         cursor = _Cursor(lines)
-        title = cursor.next_line("AGRID title line").strip()
+        title = cursor.next_line("AGRID title line", keep_blank=True).strip()
 
         header = cursor.next_line("'NE NN' counts line").split()
         if len(header) < 2:
@@ -195,7 +229,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
 
         # Open boundary block.
         n_open_segs_line = cursor.next_line("'NOPE' open-segment count")
-        n_open_segs = _parse_int(
+        n_open_segs = _parse_count(
             n_open_segs_line.split()[0] if n_open_segs_line.strip() else "",
             cursor,
             "integer NOPE",
@@ -211,7 +245,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                 raise cursor.fail(
                     "open-segment node-count line", seg_line
                 )
-            n_seg_nodes = _parse_int(
+            n_seg_nodes = _parse_count(
                 seg_tokens[0], cursor, "integer open-segment node count"
             )
             # IBTYPE optional in open-segment header — defaults to 0 (OPEN).
@@ -248,7 +282,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
 
         # Land boundary block.
         n_land_segs_line = cursor.next_line("'NBOU' land-segment count")
-        n_land_segs = _parse_int(
+        n_land_segs = _parse_count(
             n_land_segs_line.split()[0] if n_land_segs_line.strip() else "",
             cursor,
             "integer NBOU",
@@ -262,7 +296,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
                 raise cursor.fail(
                     "land-segment 'NVELL IBTYPE' (2 ints)", seg_line
                 )
-            n_seg_nodes = _parse_int(
+            n_seg_nodes = _parse_count(
                 seg_tokens[0], cursor, "integer land-segment node count"
             )
             bc_code = _parse_int(seg_tokens[1], cursor, "integer IBTYPE")
@@ -303,8 +337,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO") -> Mesh:
             title=title,
         )
     finally:
-        if handle is not None:
-            handle.close()
+        handle.close()
 
 
 def _coerce_bc(code: int) -> "BoundaryType | int":
@@ -374,7 +407,8 @@ def write_fort14(
         close = True
 
     try:
-        out.write(f"{mesh.title}\n")
+        # The title is one record; a line break in it would shift every line.
+        out.write(" ".join(mesh.title.splitlines()) + "\n")
         out.write(f"{mesh.n_elements} {mesh.n_nodes}\n")
         for i in range(mesh.n_nodes):
             out.write(

@@ -1,28 +1,27 @@
-# C++ Extensions for ADMESH v1.0.0 (Alpha)
+# Optional C++ force step for distmesh
 
-Target: pybind11-wrapped C++ distmesh2d solver using Eigen for iterative point placement.
+A pybind11 extension that computes one distmesh force-balance step. It is an accelerator only: the mesh is bit-identical to the one from the NumPy step, so the result does not depend on whether the extension was built.
 
-## Architecture
+## Files
 
-- `distmesh_cpp.cpp` — main solver loop (Eigen matrix operations)
-- `distmesh_module.cpp` — pybind11 binding layer
-- `CMakeLists.txt` — build config
+- `distmesh_module.cpp`: the force step and its pybind11 binding. It works on raw NumPy buffers and does not use Eigen.
+- `__init__.py`: `distmesh2d_step()`, which calls the extension or an equal NumPy fallback.
+- `CMakeLists.txt`: optional standalone build. `pip` does not use it.
+- `distmesh_cpp.cpp`: unused Eigen prototype. `setup.py` compiles it into the extension, but nothing calls it. It is the only reason the build needs the Eigen headers.
+- `admesh_binding.cpp`, `pipeline.cpp`: unused stubs. No build includes them.
 
-## Integration path
+## How it is used
 
-1. Build: `pip install -e . --no-build-isolation` (triggers `setup.py` → pybind11 build)
-2. Runtime: `distmesh.py` detects `_cpp.distmesh` and dispatches to C++ path if available
-3. Fallback: pure-Python Numba path if C++ not compiled (default on `main`)
+1. Build: `pip install -e .` compiles the extension when pybind11 and the Eigen headers are present, and skips it without an error otherwise. `ADMESH_REQUIRE_CPP=1` makes a missing dependency an error. `ADMESH_NO_CPP=1` skips the extension.
+2. Run time: `admesh/_stages/distmesh.py` imports `_distmesh_cpp.distmesh2d_step` and uses it in both distmesh loops.
+3. Fallback: the inline NumPy step in the same file.
+
+To see which step is active: `python -c "from admesh._cpp import HAS_CPP_DISTMESH; print(HAS_CPP_DISTMESH)"`.
+
+## Parity with NumPy
+
+distmesh retriangulates on a movement threshold, so a difference in the last bit of one node can grow into a different mesh (#247). The comment at the top of `distmesh_module.cpp` lists the rules that keep the step bit-identical. `tests/test_cpp_parity.py` checks them on single steps and on whole meshes. The tests skip when the extension is missing; run them with `ADMESH_REQUIRE_CPP=1` to make that a failure.
 
 ## Performance
 
-Targets (not met, never measured):
-
-- distmesh2d: 46.5s (Numba) -> 12.0s (C++) = 3.875x improvement
-- Total WNAT: 47.2s -> 12.7s = 3.7x improvement
-
-Measured (`benchmarks/results/speed.json`, `benchmarks/bench_speed.py --runs 3`, 2026-12-10, WNAT `h_max=0.5`): median 5.34 s with NumPy, 4.40 s with C++, a ratio of 1.22x. The C++ mesh differs from the NumPy mesh by up to 0.384 in node position, so it does not pass the parity check and the ratio does not count as a verified speedup.
-
-## Status
-
-Pre-alpha. Branch: `cpp-distmesh` (development only, not shipped on PyPI until v1.0.0 stable).
+One step on 5,143 random points and 14,100 bars (Linux x86_64, shared machine, 400 calls, 2026-12-23): median 0.21 ms with the extension, 3.6 ms with NumPy. End to end the gain is small, because the force step was about 14 percent of a NumPy run on WNAT. For whole-mesh timings run `python benchmarks/bench_speed.py --runs 3`.
