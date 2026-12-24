@@ -147,16 +147,18 @@ on PyPI, so install QuADMESH from its repository
 ## Valence balancing (issue #27)
 
 After triangulation, you may want to balance the number of triangles
-meeting at each node (the *valence*). The default heuristic targets 6
-interior-node valence and 4 boundary-node valence.
+meeting at each node (the *valence*). The default targets valence 6 at
+interior nodes. Boundary nodes have no target.
 
 ```python
-result = admesh.balance_valence_triangles(mesh, max_passes=3)
-print(f"Flipped {result.n_flips} edges across {result.n_passes} passes")
-print(f"Valence after: mean={result.stats.mean_valence:.2f}")
+config = admesh.BalanceConfig(max_iterations=3)
+result = admesh.balance_valence_triangles(mesh, config)
+balanced = result.mesh
+print(f"Flipped {result.edges_flipped} edges in {result.iterations} passes")
+print(f"Interior valence after: mean={result.stats_after.mean_val:.2f}")
 ```
 
-See [`BalanceConfig`](api/valence.md) for tuning the targets.
+See [`BalanceConfig`](api/valence.md) for tuning the target.
 
 ## Visualization
 
