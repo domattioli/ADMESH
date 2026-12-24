@@ -69,6 +69,7 @@ The mesh can differ from before for:
 ### Fixed
 - `read_fort14` reads files that end after their elements, without a boundary section, and warns. The boundaries come from the edges of the mesh: coast 0, island 1. A file that ends inside its nodes, its elements or a boundary it has announced is still an error.
 - `read_fort14` accepts any integers as element ids, with a warning, and node numbers, counts and boundary codes written as `12.000000`. The code of an open boundary in that form was read as 0. The mesh numbers its elements in the order of the file, as before.
+- The source package installs on a computer that has Eigen but no working C++ compiler. The build stopped there.
 - When all `initial_points` lie outside the domain, the error of `triangulate` names them.
 - `.msh` files hold the closing edge of each boundary ring, and keep boundary codes, open and land blocks, and node order.
 - `balance_valence_triangles` no longer returns clockwise, overlapping or duplicate triangles. An unused last node no longer raises `IndexError`.

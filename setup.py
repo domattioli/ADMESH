@@ -4,7 +4,7 @@ Setup configuration for ADMESH with optional C++ distmesh extension.
 Build:
     pip install -e . --no-build-isolation
 
-If pybind11 or Eigen unavailable, the build skips the C++ extension and
+If pybind11, Eigen or a working compiler is missing, the build skips the C++ extension and
 distmesh uses its NumPy force step. The mesh is the same bit for bit; only the
 speed differs. (The force step itself does not use Eigen. Only the unused
 distmesh_cpp.cpp needs its headers.)
@@ -89,6 +89,9 @@ if HAS_PYBIND11 and eigen_path is not None:
             ],
             include_dirs=include_dirs,
             language='c++',
+            # A fixed level: finding the highest one stops the build without a compiler.
+            cxx_std=17,
+            optional=not REQUIRE_CPP,
             # No -march=native: this builds distributed PyPI wheels, not a
             # local binary. -march=native ties the wheel's instruction set
             # to the exact build-machine CPU (crashes with "illegal
