@@ -1,16 +1,12 @@
 # Share your mesh
 
-Valence is a collection of ADCIRC fort.14 meshes for testing mesh tools. You can add yours. Meshes of any size and region are welcome, from any generator, including QuADMESH, SMS and OceanMesh2D.
+[Valence](https://valence-one.vercel.app) is a collection of meshes for testing mesh tools. You can add yours. Triangles, quads or both, any size, any region and any generator are welcome, for example QuADMESH, SMS or OceanMesh2D. An ADCIRC fort.14 file is best; other formats are welcome too.
 
 Remove anything confidential from the title line of the file first.
 
-## Upload to Valence
+## What to send
 
-Open [valence-one.vercel.app/upload](https://valence-one.vercel.app/upload), sign in with GitHub and upload your fort.14 file.
-
-## Large files and other formats
-
-Use the [GitHub form](https://github.com/domattioli/ADMESH/issues/new?template=share_mesh.yml) for a large file or a file that is not a fort.14. It is a public issue and asks for:
+Fill in the [GitHub form](https://github.com/domattioli/ADMESH/issues/new?template=share_mesh.yml). It makes a public issue and asks for:
 
 1. The file, as a .zip. For a large file, paste a download link instead.
 2. A license: CC-BY-4.0, CC0-1.0, ODbL-1.0, or other.
