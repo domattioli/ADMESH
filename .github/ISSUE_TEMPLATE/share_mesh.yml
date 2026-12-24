@@ -1,0 +1,41 @@
+name: Share a mesh
+description: Give an ADCIRC fort.14 mesh to the open test collection
+title: "Mesh: "
+body:
+  - type: textarea
+    id: file
+    attributes:
+      label: Mesh file
+      description: Drag the .14 file in as a .zip, or paste a download link. Remove anything confidential from its title line.
+    validations:
+      required: true
+  - type: dropdown
+    id: license
+    attributes:
+      label: License
+      options:
+        - CC-BY-4.0
+        - CC0-1.0
+        - ODbL-1.0
+        - other (name it in the description)
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Tool that generated the mesh
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Region, purpose and resolution
+    validations:
+      required: true
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Consent
+      options:
+        - label: I have the right to share this mesh, and it may be redistributed under the license above.
+          required: true

@@ -10,7 +10,7 @@ Every claim is marked with its kind of evidence:
 
 - **[source]**: read in source code. Links point to a fixed commit. For repositories outside this one, line numbers are given only where they could be checked.
 - **[doc]**: read in a paper or in official documentation.
-- **[run]**: measured here, on this branch.
+- **[run]**: measured at the base commit.
 - **[inferred]**: a conclusion from the above, not read anywhere.
 - **[second hand]**: reported by someone else and not reproduced.
 
@@ -50,7 +50,7 @@ The authors are Younghun Kang and Ethan Kubatko (`docs/upstream/ADMESH-PLUS-V3-G
 
 ### This Python port
 
-**[run]** A 10 by 10 square with one square island, meshed with `h_max=1`, written and read back on this branch:
+**[run]** A 10 by 10 square with one square island, meshed with `h_max=1`, written and read back:
 
 | Path | Codes written (outer, island) | Closed? | Where |
 |---|---|---|---|
@@ -70,7 +70,7 @@ Three facts matter later:
 
 1. **[run]** The port does not repeat the first node at the end of a ring. The 40-node outer ring is written as 40 lines, and the last edge is only implied.
 2. **[source]** The port calls code 1 `MAINLAND` and gives code 0 the name `OPEN` (`src/admesh/boundary_types.py:31-35` and `:51-54`). ADCIRC's documentation says the opposite for land segments: 0 is the mainland and 1 is an island.
-3. **[run]** `Domain.from_mesh()` keeps the boundary node numbers of the *old* mesh in `Domain.bc_segments`, and `triangulate()` writes them unchanged when they fall inside the range of the new mesh (`api.py:1493-1509`). The test square was remeshed from `h_max=1` to `h_max=0.5`. The new mesh has rings of 85 and 19 nodes, but the 40 and 8 old node numbers were written, and 24 of those 48 nodes are not on any boundary. At `h_max=2` the old numbers are out of range, a warning is given, and the rings are correct. The fort.14 path is not affected. This is a separate defect. No code choice helps while the nodes are wrong.
+3. **[run]** `Domain.from_mesh()` keeps the boundary node numbers of the *old* mesh in `Domain.bc_segments`, and `triangulate()` writes them unchanged when they fall inside the range of the new mesh (`api.py:1493-1509`). The test square was remeshed from `h_max=1` to `h_max=0.5`. The new mesh has rings of 85 and 19 nodes, but the 40 and 8 old node numbers were written, and 24 of those 48 nodes are not on any boundary. At `h_max=2` the old numbers are out of range, a warning is given, and the rings are correct. The fort.14 path is not affected. This is a separate defect, fixed in 1.3.0. No code choice helps while the nodes are wrong.
 
 ## (b) Who reads the files
 

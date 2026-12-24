@@ -26,14 +26,14 @@ ADMESH MATLAB file.
 
 | Section | Difference | Size of the effect | Recommendation |
 |---|---|---|---|
-| 1 | `build_h` does not limit the size gradient far from the boundary | Up to 10x too steep with a depth step; mesh of 473 instead of 879 nodes | Fix |
-| 2a | An empty medial axis counts as `hmax`, not infinity | 74 instead of 55 nodes on a disk | Fix |
+| 1 | `build_h` does not limit the size gradient far from the boundary | Up to 10x too steep with a depth step; mesh of 473 instead of 879 nodes |Fixed |
+| 2a | An empty medial axis counts as `hmax`, not infinity | 74 instead of 55 nodes on a disk |Fixed |
 | 2b | Zhang-Suen thinning replaces `bwmorph` | Mean `h` within 7% of exact in channels | Document |
 | 3a | `ttol` is 0.5, the MATLAB driver uses 0.01 | Lower minimum quality in 5 of 8 cases, `PTS` path only | Fix, low priority |
 | 3b | The iteration counter starts at 0 | One of 8 meshes changed | Leave |
 | 3c | Boundary cleanup repeats | Not reproduced in a mesh | Document |
 | 4a | The grid can have one node past the box | None measured (2e-15) | Document |
-| 4b | The grid is not padded by `hmax` | Minimum quality 0.08 to 0.33 instead of 0.20 to 0.72 with `build_h` | Fix |
+| 4b | The grid is not padded by `hmax` | Minimum quality 0.08 to 0.33 instead of 0.20 to 0.72 with `build_h` |Fixed |
 | 4c | Curvature uses a 4th-order stencil | More accurate on disks; too fine in channels 4 cells wide | Document |
 | 4d | `lsqr` at default tolerance replaces `\` | Up to 1e-4 on depths of 46 to 80 | Fix, low priority |
 

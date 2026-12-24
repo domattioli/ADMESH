@@ -5,8 +5,9 @@ title: "ADMESH: automatic unstructured triangular mesh generator for 2D shallow-
 abstract: >-
   Python port of the ADMESH library developed in MATLAB at The Ohio State
   University Computational Hydrodynamics and Informatics Lab. Its 13 stages
-  build a mesh-size field from boundary curvature, channel width, bathymetric
-  gradient and tidal wavelength, then place nodes by distmesh relaxation.
+  build an optional mesh-size field from boundary curvature, channel width,
+  bathymetric gradient and tidal wavelength, and place nodes by distmesh
+  relaxation.
   Reads and writes ADCIRC fort.14 and Gmsh 2.2 files.
 authors:
   - family-names: Mattioli

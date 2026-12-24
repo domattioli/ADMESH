@@ -6,7 +6,7 @@ This policy covers the `admesh2D` package on PyPI.
 
 | Version | Supported |
 |---|---|
-| `1.x` (current release: 1.3.0) | yes |
+| `1.x` | yes, in the newest release |
 | before 1.0.0 | best effort only |
 
 Versions before 1.0.0 receive fixes only for critical supply-chain

@@ -48,3 +48,14 @@ def test_the_upload_takes_the_files_of_one_version(tmp_path: Path) -> None:
         (tmp_path / "dist" / name).touch()
     files = script("pypi_publish").distributions(str(tmp_path), "admesh2D", "1.3.0")
     assert [Path(f).name for f in files] == ours
+
+
+@pytest.mark.parametrize("option, uploads", [("--draft", False), ("--no-pypi", False), (None, True)])
+def test_a_draft_release_uploads_nothing(option: str | None, uploads: bool, monkeypatch) -> None:
+    module = script("publish_release")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(module, "run_command", lambda cmd, check=True: (calls.append(cmd), (0, "", ""))[1])
+    monkeypatch.setattr(module, "validate_prerequisites", lambda: (True, []))
+    monkeypatch.setattr("sys.argv", ["publish_release.py", "--version", "9.9.9", *([option] if option else [])])
+    assert module.main() == 0
+    assert any(cmd[:2] == ["twine", "upload"] for cmd in calls) == uploads

@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="https://raw.githubusercontent.com/domattioli/ADMESH/main/docs/assets/hero/admesh_delbay_hero.gif" alt="ADMESH meshing Delaware Bay through three stages: initialized point cloud, DistMesh truss-solver relaxation, then FEM smoothing; element color tracks quality from magenta (poor) to cyan (equilateral)." width="100%">
+  <img src="https://raw.githubusercontent.com/domattioli/ADMESH/main/docs/assets/hero/admesh_delbay_hero.gif" alt="Animation of a Delaware Bay mesh in three stages: starting points, truss relaxation as in DistMesh, then Laplacian smoothing, which is not part of the package. Element color tracks quality from magenta (poor) to cyan (equilateral)." width="100%">
 </h1>
 
 <p align="center">
@@ -42,7 +42,7 @@ import admesh
 from admesh import domains
 
 # Built-in domain, uniform sizing at h_max.
-mesh = admesh.triangulate(domains.NOTCHED_RECTANGLE, h_max=0.2, h_min=0.02)
+mesh = admesh.triangulate(domains.NOTCHED_RECTANGLE, h_max=0.2)
 mesh.to_fort14("notched.14")
 ```
 
@@ -50,10 +50,12 @@ To re-mesh an existing ADCIRC grid at a new resolution:
 
 ```python
 old = admesh.read_fort14("legacy.14")
-mesh = admesh.triangulate(admesh.Domain.from_mesh(old), h_min=50.0, h_max=2000.0)
+mesh = admesh.triangulate(admesh.Domain.from_mesh(old), h_max=2000.0)
 ```
 
-`h_min` and `h_max` bound the edge length. `mesh` is a `Mesh` with `nodes`, `elements`, `boundaries`, optional `bathymetry` and per-element `quality`. Other built-in domains: `UNIT_SQUARE`, `UNIT_DISK`, `L_SHAPE`, `ANNULUS`. [`docs/quickstart.md`](docs/quickstart.md) has more examples, with your own polygons. [`docs/api/index.md`](docs/api/index.md) lists every function.
+This prints a warning: the new coast follows the old one only to within about one element.
+
+`h_max` is the target edge length in the unit of the coordinates, which is degrees for a grid in longitude and latitude. `h_min` is the smallest size that a size field can ask for; without a size field it has no effect. `mesh` is a `Mesh` with `nodes`, `elements`, `boundaries`, optional `bathymetry` and per-element `quality`. Other built-in domains: `UNIT_SQUARE`, `UNIT_DISK`, `L_SHAPE`, `ANNULUS`. [`docs/quickstart.md`](docs/quickstart.md) has more examples, with your own polygons. [`docs/api/index.md`](docs/api/index.md) lists every function.
 
 ### Meshes from the Valence registry
 
@@ -69,7 +71,7 @@ domain = admesh.load_domain_from_registry("rectangular_mesh_triangle1.14")
 mesh = admesh.triangulate(domain)
 ```
 
-Each download is checked against its SHA-256 hash. See the [Registry API contract](docs/registry-api-contract.md).
+`admesh.list_available_domains()` lists the mesh names. Each download is checked against its SHA-256 hash. See the [Registry API contract](docs/registry-api-contract.md).
 
 ## How it works
 
@@ -82,12 +84,12 @@ Numba kernels cut the Western North Atlantic benchmark from 1257.5 s (v0.2.1) to
 ## Limitations
 
 - Triangles only, in 2D. For quads use [QuADMESH](https://github.com/domattioli/QuADMESH); for 3D or anisotropy use Gmsh.
-- The element size is `h_max` everywhere unless you give a size field. Physics-based sizing (issue #65) and `background="octree"` are opt-in.
+- The element size is `h_max` everywhere unless you give a size field, `medial_method` or `channel_refine=True` (finer elements in narrow channels). Sizes from depth and tide are not used by default (issue #65).
 - The method is the 2012 algorithm as published. The vector-distance-transform medial axis of [Kang & Kubatko (2024)](https://doi.org/10.5194/gmd-17-1603-2024) is the opt-in `medial_method="vdt"`; their 1D–2D constraint extraction is not implemented.
-- Generated meshes carry no weirs. Reading and writing a `fort.14` file keeps the paired nodes, heights and coefficients of weir, pipe and periodic boundaries; meshing its domain anew or writing `.msh` drops them with a warning.
+- Generated meshes carry no weirs and no open ocean boundary; [the I/O page](docs/api/io.md#boundary-codes-of-generated-meshes) says how to add the ocean. Reading and writing a `fort.14` file keeps the paired nodes, heights and coefficients of weir, pipe and periodic boundaries; meshing its domain anew or writing `.msh` drops them with a warning.
 - Depths are carried over from a source mesh or taken from `Domain.bathymetry`; other meshes have none.
 - One process per mesh, CPU only.
-- The browser app runs through Pyodide, without Numba.
+- The browser app runs without Numba, so large meshes take longer than in Python.
 
 ## Status & Roadmap
 

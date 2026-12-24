@@ -58,7 +58,7 @@ The mesh can differ from before for:
 - `balance_valence_triangles`. It refuses flips that it made before.
 
 ### Faster
-- `triangulate` is 1.6 to 2.5 times as fast on the WNAT test mesh (#216), with the same result bit for bit, and needs far less memory on large outlines. `ADMESH_ACCEL=0` runs the reference solver loop instead.
+- `triangulate` is 1.65 to 2.5 times as fast on the WNAT test mesh (#216), with the same result bit for bit, and needs far less memory on large outlines. `ADMESH_ACCEL=0` runs the reference solver loop instead.
 - `limit_gradient`, `channel_refine` and `background="octree"` are much faster when a small size lies in a large box.
 
 ### Fixed

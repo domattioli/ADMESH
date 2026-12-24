@@ -31,9 +31,9 @@ See [`tests/TESTING.md`](tests/TESTING.md) for the markers and the fixture layou
 
 ## Branch contract
 
-- Work lives on `development`. Never push to `main`.
-- Feature specs (`specs/NNN-name/`) may use a short-lived `NNN-name` branch
-  that merges back to `development`.
+- Start your branch from `development` and name it `<type>/<slug>`, for example
+  `fix/gmsh-labels`. Types: fix, feat, docs, chore, refactor, test. Never push
+  to `main`.
 - Never force-push to `main`, `development`, or any branch with an
   open pull request from another contributor.
 - Never use `--no-verify`, `--no-gpg-sign`, or any other flag that skips
@@ -62,7 +62,9 @@ every change:
 
 - The 13 original stage modules under `src/admesh/_stages/` are locked
   faithful ports. A change to one needs a written numerical justification and
-  passing MATLAB reference tests. New behavior goes in the additive API layer.
+  passing MATLAB reference tests. Most of these skip until you export the
+  fixtures with `scripts/export_matlab_fixtures.m`. New behavior goes in the
+  additive API layer.
   `domains.py`, `octree_grid.py` and `octree_medial.py` in that directory are
   Python-only and are not locked.
 - Map one MATLAB function to one snake-case Python function. Each ported
@@ -81,8 +83,8 @@ every change:
 - The supported install path must work without a C++ toolchain. The C++
   accelerator in `src/admesh/_cpp/` is optional and falls back to Python and
   Numba.
-- `fort.14` is the only boundary where ADCIRC 1-based node IDs and
-  positive-down depth are converted. Internal mesh indices are 0-based and
+- 1-based node numbers and positive-down depth are converted only where
+  `fort.14` and `.msh` files are read and written. Internal mesh indices are 0-based and
   elevations are positive-up.
 
 ## Commit messages
@@ -95,7 +97,8 @@ every change:
 ## Pull requests
 
 - Target `development`, not `main`.
-- Mark as draft until CI is green.
+- Run `pytest tests/ -q` before you open it. The test workflow runs only on pull
+  requests to `main`.
 - Include a "Test plan" section in the body, or say that the PR changes only
   documentation.
 - Link the issue with `Closes #NN` in the description.

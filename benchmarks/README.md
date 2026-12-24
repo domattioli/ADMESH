@@ -9,7 +9,7 @@ Run every command from the repository root, after `pip install -e ".[dev]"`.
 | `python benchmarks/bench_wnat.py` | the smaller WNAT-Onur domain |
 | `python scripts/bench_pipeline.py --runs 1 --fixtures square,lshape` | the time per stage; `--json PATH` saves the record |
 | `python scripts/bench_batch.py --wnat` | `triangulate_batch` against a serial loop, about 25 minutes |
-| `python scripts/bench_medial.py` | the three `medial_method` options; writes `benchmarks/medial_vdt.md` |
+| `python scripts/bench_medial.py` | the three `medial_method` options; writes `benchmarks/medial_vdt.md` and `.json`; the ENPAC rows need `ADMESH_ENPAC_14=<path to the .14 file>` |
 | `python benchmarks/compare_versions.py --help` | the stage times of several ADMESH versions |
 
 [`exact_coast/`](exact_coast/README.md) compares ADMESH with other mesh

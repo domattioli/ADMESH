@@ -48,8 +48,6 @@ python benchmarks/compare_versions.py --hist \
     --hmin 0.05 --g 0.10 --niter 120
 ```
 
-Known fault: the script does not look in the `src/` folder of the version that it checks out. For `v0.5.1` and later it times the installed ADMESH instead of the given version.
-
 ## Batch meshing: 5.09x faster on 8 workers
 
 `triangulate_batch` meshes several domains in parallel. The test used 8 WNAT meshes (94,777 nodes each, `h_min=0.05`, `h_max=0.10`, `max_iter=120`) on a 10-core Apple Silicon machine (4 performance and 6 efficiency cores). Times are the median of 3 runs, committed 2026-10-01. Every batch mesh is bit-identical to the serial result.

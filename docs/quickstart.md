@@ -51,8 +51,11 @@ node). They are `None` for every other boundary.
 src = admesh.read_fort14("coastal_fixture.14")
 domain = admesh.Domain.from_mesh(src)
 
-fresh = admesh.triangulate(domain, h_min=10.0, h_max=200.0)
+fresh = admesh.triangulate(domain, h_max=200.0)
 ```
+
+This prints a warning: the new outline follows the old one only to within about
+one element.
 
 `Domain.from_mesh` takes the outer boundary ring of every separate part of the
 mesh and any interior holes. The new mesh gets its depths from the source mesh,

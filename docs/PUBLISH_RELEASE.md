@@ -13,11 +13,14 @@ uploads the files in `dist/` to PyPI with `twine`.
    pip install twine build
    ```
 
-2. Set the version in `pyproject.toml` and add a section for it to
-   `CHANGELOG.md`, for example `## [0.2.0] - 2026-04-27`.
+2. Set the version in `pyproject.toml`, `src/admesh/__init__.py`,
+   `CITATION.cff`, `.zenodo.json`, `README.md` and `docs/index.md`. Add a
+   section for it to `CHANGELOG.md`, for example `## [0.2.0] - 2026-04-27`. Its
+   text becomes the text of the GitHub release.
 3. Run `pytest`.
 4. Commit all changes. The script stops if the working tree is not clean.
-5. Build the files in `dist/`:
+5. Merge `development` into `main` with a pull request. The tag goes on `main`.
+6. Build the files in `dist/`:
 
    ```bash
    python -m build
@@ -26,20 +29,22 @@ uploads the files in `dist/` to PyPI with `twine`.
 ## Publish
 
 ```bash
-python scripts/publish_release.py --version 0.2.0
+python scripts/publish_release.py --version 0.2.0 --no-pypi
 ```
 
 | Option | Effect |
 |---|---|
 | `--version X.Y.Z` | the version to release, by default the one in `pyproject.toml`; the tag is `vX.Y.Z` |
-| `--draft` | create a draft release on GitHub |
+| `--draft` | create a draft release on GitHub, without the PyPI upload |
 | `--no-pypi` | skip the PyPI upload |
 | `--repo owner/repo` | use another GitHub repository |
 
 The script exits with 0 on success and 1 on failure.
 
-A published GitHub release also starts `.github/workflows/publish.yml`, which
-builds the package and uploads it to PyPI.
+Use `--no-pypi`: a published GitHub release starts
+`.github/workflows/publish.yml`, which builds the wheels and uploads them to
+PyPI. Without the option the script uploads everything in `dist/` as well. An
+upload to PyPI cannot be undone.
 
 ## Check
 

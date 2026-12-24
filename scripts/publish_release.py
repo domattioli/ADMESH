@@ -142,7 +142,7 @@ def create_github_release(
 def upload_to_pypi(no_pypi: bool = False) -> Tuple[bool, str]:
     """Upload distribution to PyPI using twine."""
     if no_pypi:
-        print("⏭️  Skipping PyPI upload (--no-pypi flag set)")
+        print("⏭️  Skipping PyPI upload")
         return True, "PyPI upload skipped"
 
     print("📦 Uploading to PyPI...")
@@ -175,7 +175,7 @@ def main() -> int:
     parser.add_argument(
         "--draft",
         action="store_true",
-        help="Create as draft release on GitHub",
+        help="Create as draft release on GitHub, without PyPI upload",
     )
     parser.add_argument(
         "--repo",
@@ -225,7 +225,7 @@ def main() -> int:
     print(f"  ✅ Release created: {message}\n")
 
     # Step 5: Upload to PyPI
-    success, message = upload_to_pypi(no_pypi=args.no_pypi)
+    success, message = upload_to_pypi(no_pypi=args.no_pypi or args.draft)
     if not success:
         print(f"  ❌ {message}")
         return 1
@@ -239,7 +239,7 @@ def main() -> int:
     print("🎉 Release published successfully!")
     print("=" * 70)
     print(f"GitHub Release: {release_url}")
-    if not args.no_pypi:
+    if not (args.no_pypi or args.draft):
         print(f"PyPI Package:   {pypi_url}")
     print()
 
