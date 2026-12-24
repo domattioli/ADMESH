@@ -80,15 +80,27 @@ def _boundary_mask(mesh: "Mesh") -> np.ndarray:
     return mask
 
 
-def _tri_quality(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> float:
-    """Equilateral-triangle quality in [0, 1]."""
-    a = float(np.linalg.norm(p1 - p0))
-    b = float(np.linalg.norm(p2 - p1))
-    c = float(np.linalg.norm(p0 - p2))
-    s = (a + b + c) / 2.0
-    area = max(s * (s - a) * (s - b) * (s - c), 0.0) ** 0.5
-    denom = a ** 2 + b ** 2 + c ** 2
-    return 0.0 if denom < 1e-14 else 4.0 * 3.0 ** 0.5 * area / denom
+def _node_valence(mesh: Mesh) -> np.ndarray:
+    """Valence of every node of *mesh*, with 0 for unused trailing nodes."""
+    valence = compute_valence(mesh.elements)
+    return np.pad(valence, (0, mesh.n_nodes - valence.size))
+
+
+#: Signed quality at or below this counts as flat. Rounding of metre-scale edges
+#: at UTM coordinates (up to 1e7) disturbs the quality by about 1e-9.
+_FLAT_QUALITY = 1e-8
+
+
+def _signed_quality(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> float:
+    """Equilateral-triangle quality in [-1, 1], negative for clockwise order.
+
+    Uses coordinate differences only, relative to the edge lengths, so the
+    result does not depend on where the mesh lies or on its units.
+    """
+    ux, uy = float(p1[0] - p0[0]), float(p1[1] - p0[1])
+    vx, vy = float(p2[0] - p0[0]), float(p2[1] - p0[1])
+    denom = ux ** 2 + uy ** 2 + vx ** 2 + vy ** 2 + (vx - ux) ** 2 + (vy - uy) ** 2
+    return 0.0 if denom == 0.0 else 2.0 * 3.0 ** 0.5 * (ux * vy - uy * vx) / denom
 
 
 def balance_valence_triangles(
@@ -101,6 +113,11 @@ def balance_valence_triangles(
     absolute valence deficiency of interior nodes, subject to a per-flip
     quality gate. Boundary node positions and boundary segment topology
     are never altered.
+
+    An edge is flipped only when its two triangles have the same node order and
+    form a strictly convex quadrilateral, and when the new edge does not exist
+    yet. The flipped triangles keep the node order of the pair they replace, so
+    a counter-clockwise mesh stays counter-clockwise.
 
     Parameters
     ----------
@@ -121,7 +138,7 @@ def balance_valence_triangles(
     elems = mesh.elements.copy()
     bnd = _boundary_mask(mesh)
     interior_idx = np.where(~bnd)[0]
-    valence = compute_valence(elems)
+    valence = _node_valence(mesh)
     stats_before = _valence_stats(valence, ideal, interior_idx)
 
     def _deficit(n: int, delta: int) -> int:
@@ -140,6 +157,7 @@ def balance_valence_triangles(
 
         flips = 0
         dirty: set[int] = set()
+        new_edges: set[tuple[int, int]] = set()
 
         for (a, b), tris in e2t.items():
             if len(tris) != 2 or tris[0] in dirty or tris[1] in dirty:
@@ -158,22 +176,34 @@ def balance_valence_triangles(
             if after >= before:
                 continue
 
+            # e2t is built once per pass: edges made since then are in new_edges.
             cd = (min(c, d), max(c, d))
-            if cd in e2t and len(e2t[cd]) >= 2:
+            if cd in e2t or cd in new_edges:
                 continue
 
-            pc, pd, pa, pb = nodes[c], nodes[d], nodes[a], nodes[b]
-            if (_tri_quality(pc, pd, pa) < config.quality_gate or
-                    _tri_quality(pc, pd, pb) < config.quality_gate):
+            # Name the shared edge so that t1 runs a -> b -> c.
+            tri1 = elems[t1].tolist()
+            k = tri1.index(c)
+            a, b = tri1[k - 2], tri1[k - 1]
+            new1, new2 = [a, d, c], [d, b, c]
+
+            # Strictly convex: old and new triangles all turn the same way.
+            q_old = [_signed_quality(*nodes[elems[t]]) for t in (t1, t2)]
+            q_new = [_signed_quality(*nodes[tri]) for tri in (new1, new2)]
+            q_all = q_old + q_new
+            if not (min(q_all) > _FLAT_QUALITY or max(q_all) < -_FLAT_QUALITY):
+                continue
+            if min(abs(q) for q in q_new) < config.quality_gate:
                 continue
 
-            elems[t1] = [c, d, a]
-            elems[t2] = [c, d, b]
+            elems[t1] = new1
+            elems[t2] = new2
             valence[a] -= 1
             valence[b] -= 1
             valence[c] += 1
             valence[d] += 1
             dirty.update([t1, t2])
+            new_edges.add(cd)
             flips += 1
             edges_flipped += 1
 
@@ -223,7 +253,7 @@ def get_valence_report(mesh: "Mesh", config: BalanceConfig | None = None) -> str
     """
     cfg = config or BalanceConfig()
     bnd = _boundary_mask(mesh)
-    val = compute_valence(mesh.elements)
+    val = _node_valence(mesh)
     s = _valence_stats(val, cfg.ideal_valence, np.where(~bnd)[0])
     return (
         f"Valence Report (ideal={cfg.ideal_valence})\n"
