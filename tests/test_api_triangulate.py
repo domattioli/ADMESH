@@ -418,7 +418,7 @@ def test_free_boundary_with_a_fine_size_field_far_from_the_origin() -> None:
     shift = np.array([0.0, 4.2e6])
     mesh = admesh.triangulate(
         admesh.Domain.from_polygon(ring + shift), h_max=100.0, boundary="free", quality_gate=None,
-        size_field=lambda p: 20.0 + 0.1 * (p[:, 0] - shift[0]), max_iter=150,
+        size_field=lambda p: 20.0 + 0.1 * p[:, 0], max_iter=150, seed=1,
     )
     outside = admesh.Domain.from_polygon(ring).sdf(mesh.nodes - shift)
     assert outside.max() < 1e-5  # 3e-7 near the origin
