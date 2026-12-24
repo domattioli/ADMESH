@@ -11,13 +11,13 @@ Do these steps with 1.3.0 installed. 1.2.0 does not have the new names in them.
 - **Old `.msh` files with depths.** `.msh` files now hold [depth](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#depth), positive down, like `fort.14` and CHILmesh. ADMESH 1.2.0 and earlier wrote elevation, the opposite sign. Read those files with `read_msh(path, z="elevation")`. Without the argument, `read_msh` reads depth and warns about a file that does not say its sign. `Mesh.bathymetry` is still elevation, positive up. Other programs that read `.msh` files from ADMESH now get the opposite sign.
 - **New `.msh` files in an old ADMESH.** Do not read `.msh` files from 1.3.0 with 1.2.0 or earlier: the boundary codes and the sign of the depths come out wrong.
 - **`fort.14` files with depth 0.** In 1.2.0 and earlier, `triangulate()` returned no depths, so the file of a new mesh has depth 0 at every node unless you set `Mesh.bathymetry`. Check old files.
-- **Boundary sections to repair.** In 1.0.6, 1.1.0 and 1.2.0, `triangulate()` could write the boundary node numbers of the old mesh into the new one, usually when the new mesh was finer. This concerns domains from `Domain.from_mesh` or a registry name. Earlier releases were not checked. The fault did not touch nodes and triangles, so [converting](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#files-from-admesh-120-and-earlier) the file repairs it.
+- **Boundary sections to repair.** In 1.2.0 and earlier, `triangulate()` could write the boundary node numbers of the old mesh into the new one, usually when the new mesh was finer. This concerns domains from `Domain.from_mesh` or a registry name. The fault did not touch nodes and triangles, so [converting](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#files-from-admesh-120-and-earlier) the file repairs it. If `read_fort14` refuses the file, which can happen with files from 0.6.1 and earlier, make the mesh again.
 - **Boundary code 0 for the coast.** ADCIRC defines 0 as mainland and 1 as island. `triangulate()` now gives the outer coast code 0 (before: 1); islands keep code 1. Every ring now repeats its first node as its last node. The new codes do not change nodes and triangles, or segments that you declare in `Domain.bc_segments`. ADCIRC gives both codes the same walls, and old `fort.14` files still load. [Convert](https://github.com/domattioli/ADMESH/blob/main/docs/api/io.md#files-from-admesh-120-and-earlier) an old file before you add an open boundary to it, or before you use it with ADMESH+, adcircpy, pyschism, OCSMesh or SCHISM with WWM.
 - **Code that must change.**
   - If it joins the last node of a segment to the first, for example with `np.roll`, drop the repeated node first.
   - Find open ocean with `segment.is_open`, not `bc_type == BoundaryType.OPEN`: code 0 is also the coast.
   - `BoundaryType.MAINLAND` keeps its value 1, which ADCIRC uses for islands. For a coast use `OUTER_COAST` (0).
-- **Old meshes at large coordinates such as UTM.** Look at them: nodes could be lost, triangles could overlap, and with `boundary="free"` boundary nodes could miss the outline. Make such meshes again.
+- **Old meshes at large coordinates such as UTM.** Make them again with 1.3.0. Nodes could be lost, triangles could overlap, and with `boundary="free"` or a domain from `Domain.from_mesh` boundary nodes could miss the outline.
 
 ### Changed behaviour
 - A mesh made from another mesh or from a `fort.14` file has the depths of its source, interpolated linearly.
@@ -34,8 +34,8 @@ Do these steps with 1.3.0 installed. 1.2.0 does not have the new names in them.
 - `read_msh` refuses NaN and infinite x and y, warns about cells that it skips, and raises `GmshParseError` when a file has surface cells but no 3-node triangle.
 - `balance_valence_triangles` flips fewer edges: no flip lowers the smallest quality, adds a triangle with a quality below 0.3, or removes an edge of a boundary segment. `BalanceConfig(quality_gate=0.05)` gives the old gate; the default is now `None`.
 - Invalid sizes (NaN, infinite, zero or negative) from `size_field` or `user_contribs` become `h_max`, with a warning. Exception: with `h_min` set, zero and negative sizes from `user_contribs` become `h_min`.
-- In `compose_size_field` without `hmin` or `hmax`, invalid sizes become infinity ("no limit here"), not 1.0.
-- An invalid domain file raises a `ValueError` that names the ring. If the registry cannot be reached, a `RegistryUnavailableError` is raised. The registry token is no longer sent on to a redirect address.
+- In `compose_size_field` with neither `hmin` nor `hmax`, invalid sizes from `user_contribs` become infinity ("no limit here"), not 1.0.
+- Most errors in a domain file raise a `ValueError` that names the ring. If the registry cannot be reached, a `RegistryUnavailableError` is raised. The registry token is no longer sent on to a redirect address.
 
 ### Added
 - `Domain.from_polygon(rings)` builds a domain from coordinates in memory: the outline first, then one ring per island.
@@ -50,13 +50,13 @@ Do these steps with 1.3.0 installed. 1.2.0 does not have the new names in them.
 
 ### Changed meshes
 The mesh can differ from before for:
-- Builds with the C++ extension, such as the Linux wheel of 1.2.0. They now give the mesh of builds without it (#247).
+- Builds with the C++ extension, such as the Linux and macOS wheels of 1.2.0. They now give the mesh of builds without it (#247).
 - Domains at large coordinates such as UTM.
 - Domains with several separate parts. `Domain.from_mesh` keeps every part, and the bounding box covers every ring.
-- `size_field` or `user_contribs` finer than `h_max`. Elements were 1.5 to 2.9 times as large as asked for, so the same script now gives more of them. If the smallest size needs too much memory, a larger one is used and a warning names both.
+- `size_field` or `user_contribs` finer than `h_max`. Elements were larger than asked for, for example 4 times with a size of 0.2 and `h_max=1`, so the same script now gives more of them. If the smallest size needs too much memory, a larger one is used and a warning names both.
 - `h_min` without `h_max`. It refined the boundary; now it is only a lower bound. For small elements at the boundary give a `size_field`.
-- `medial_method`. `"octree"` and `"vdt"` refine narrow channels that they missed, and `"octree"` no longer refines wide round or square domains too much. `"vdt"` no longer depends on the unit of length. `"grid"` no longer refines the boundary of shapes without a medial axis, such as a disk. Without `h_max` all three work in any unit. With `"vdt"`, channels narrower than 0.3 times `h_max` can still keep coarse spots.
-- `channel_refine=True`. A shape without narrow channels or corners is no longer refined everywhere: with `boundary="free"` a disk of radius 1 with `h_max=0.2` has 88 nodes instead of 3699.
+- `medial_method`. `"octree"` and `"vdt"` refine narrow channels that they missed, and `"octree"` no longer refines wide round or square domains too much. Apart from rounding, `"vdt"` no longer depends on the unit of length. `"grid"` no longer refines the boundary of shapes without a medial axis, such as a disk. Without `h_max` all three work in any unit. With `"vdt"`, channels narrower than 0.3 times `h_max` can still keep coarse spots.
+- `channel_refine=True`. A shape without narrow channels or corners is no longer refined everywhere: with `boundary="free"` a disk of radius 1 with `h_max=0.2` has 88 nodes instead of about 3700.
 - `build_h`, which `channel_refine` uses with `boundary="free"`. It limits the size gradient in the whole interior, not only near the boundary: a depth step in open water gives a gradual change of size and more nodes. It pads its grid by `hmax` on every side, so a grid spacing far below `hmax` needs more memory. With `curvature_scale`, channels 4 to 5 grid cells wide get elements 3 to 4 times smaller than the MATLAB formula gives ([porting notes](https://github.com/domattioli/ADMESH/blob/main/docs/PORTING_NOTES.md)).
 - `simplify`, slightly.
 - `background="octree"`. Points on the far edge of the box got a wrong size.

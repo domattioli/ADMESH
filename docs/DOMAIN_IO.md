@@ -200,7 +200,7 @@ except admesh.registry.RegistryUnavailableError:
 
 ## Built-in test domains
 
-`admesh.domains` holds test shapes as signed distance functions. They have no ring, so `triangulate` warns and uses a free boundary:
+`admesh.domains` holds test shapes as signed distance functions. Except for `NOTCHED_RECTANGLE` they have no ring, so `triangulate` warns and uses a free boundary:
 
 ```python
 import admesh.domains

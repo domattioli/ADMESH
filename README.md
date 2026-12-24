@@ -68,9 +68,9 @@ mesh = admesh.triangulate(admesh.Domain.from_mesh(old), h_max=2000.0)  # metres 
 
 This prints a warning: the new coast follows the old one only to within about one element. The new mesh has no open ocean boundary; [add it](docs/api/io.md#boundary-codes-of-generated-meshes) before an ADCIRC run.
 
-`h_max` is the target edge length in the unit of the coordinates, which is degrees for a grid in longitude and latitude. The default is 1/20 of the diagonal of the bounding box. `h_min` is the smallest size that a size field can ask for; without a size field it has no effect. `mesh` is a `Mesh` with `nodes`, `elements`, `boundaries`, optional `bathymetry` and per-element `quality`.
+`h_max` is the target edge length in the unit of the coordinates, which is degrees for a grid in longitude and latitude. The default is 1/20 of the diagonal of the bounding box. `h_min` is the smallest size that a size field, `medial_method` or `channel_refine` can ask for. Without them it matters only if you leave out `h_max` and `h_min` is larger than the default `h_max`. `mesh` is a `Mesh` with `nodes`, `elements`, `boundaries`, optional `bathymetry` and per-element `quality`.
 
-`bathymetry` is elevation, positive up; `fort.14` and `.msh` files hold depth, positive down. A mesh without it is written with depth 0 and a warning.
+`bathymetry` is elevation, positive up; `fort.14` and `.msh` files hold depth, positive down. A mesh without it is written with depth 0; only the `fort.14` writer warns.
 
 Other built-in domains: `UNIT_SQUARE`, `UNIT_DISK`, `L_SHAPE`, `ANNULUS`. [`docs/quickstart.md`](docs/quickstart.md) has more examples. [`docs/api/index.md`](docs/api/index.md) lists every function.
 

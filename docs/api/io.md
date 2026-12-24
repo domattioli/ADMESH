@@ -51,7 +51,9 @@ the first node. Nodes and triangles are the same. Such files still load, and
 ring with code 1 itself, so an unedited file still describes the same walls.
 
 The conversion below also repairs a boundary section that holds the node numbers
-of another mesh, a fault of 1.0.6 to 1.2.0.
+of another mesh, a fault of 1.2.0 and earlier. If `read_fort14` refuses the
+file, make the mesh again. For a `.msh` file use `read_msh` and `to_msh` in the
+same way, with `z="elevation"` in `read_msh` if the file has depths.
 
 Convert an old file before you add an open boundary to it, or before you use it with
 tools that tell coast from islands by the code, such as SCHISM with WWM,

@@ -98,7 +98,7 @@ every change:
 
 - Target `development`, not `main`.
 - Run `pytest tests/ -q` before you open it. The test workflow runs only on pull
-  requests to `main`.
+  requests to `main` or when started by hand.
 - Include a "Test plan" section in the body, or say that the PR changes only
   documentation.
 - Link the issue with `Closes #NN` in the description.

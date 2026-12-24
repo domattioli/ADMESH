@@ -38,10 +38,10 @@ The signed-distance kernel and the `solve_iter` smoother were compiled with Numb
 
 The C++ force step ran the same case in 29.1 s (committed 2026-05-27, also before that fix). The time per stage is in [`version_comparison.md`](https://github.com/domattioli/ADMESH/blob/main/benchmarks/results/version_comparison.md).
 
-Pass one `--ref <git-ref>=<label>` per version. There is no `v0.5.0` tag, so this command names `v0.5.1`:
+Pass one `--ref <git-ref>=<label>` per version. There is no `v0.5.0` tag, so this command names `v0.5.1`. It overwrites `benchmarks/results/version_comparison.md`:
 
 ```bash
-python benchmarks/compare_versions.py --hist \
+python benchmarks/compare_versions.py \
     --ref v0.5.1=v0.5.1 --ref current=dev \
     --mesh tests/fixtures/fort14/adcirc_examples/wnat_test.14 \
     --domain benchmarks/data/wnat_onur_boundary.json \
@@ -55,7 +55,7 @@ python benchmarks/compare_versions.py --hist \
 | Workers | Time for 8 meshes | Speedup | Seconds per mesh |
 |---|---|---|---|
 | 1 (serial loop) | 218 s | 1.00x | 27.3 |
-| 2 | 133 s | 1.65x | 16.6 |
+| 2 | 132 s | 1.65x | 16.6 |
 | 4 | 80 s | 2.74x | 10.0 |
 | 8 | 43 s | 5.09x | 5.4 |
 
