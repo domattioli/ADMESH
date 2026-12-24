@@ -168,13 +168,10 @@ def limit_gradient(
 ) -> SizeFieldFn:
     """Return ``fh`` with ``|grad h| <= g`` over the whole ``bbox``.
 
-    API-layer helper, not a MATLAB port. The MATLAB-faithful kernel
-    ``MeshSizeIterativeSolver.c`` (ported as
-    :func:`admesh._stages.mesh_size.solve_iter`) only updates cells with
-    ``D <= 4 * hmin``, a band around the boundary. Size jumps away from
-    the boundary (for example the medial term) therefore escape the
-    gradient limit. This function re-runs the same solver on a full
-    regular grid with ``D = 0`` so every cell is processed.
+    API-layer helper, not a MATLAB port. It is for any size field, with no
+    signed distance at hand. It runs the ported MATLAB solver
+    (:func:`admesh._stages.mesh_size.solve_iter`) on a regular grid with
+    ``D = 0``, so the solver updates every cell except the outermost ones.
 
     Parameters
     ----------

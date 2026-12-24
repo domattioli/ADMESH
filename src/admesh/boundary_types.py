@@ -29,19 +29,28 @@ class BoundaryType(IntEnum):
     Members
     -------
     OPEN
-        ADCIRC code 0 — open ocean / external water.
+        ADCIRC code 0. In the open boundary block of a fort.14 file
+        (``BoundarySegment.is_open`` is true): open ocean. In the land
+        block: the outer coast, no flow through the wall, free slip along it.
     MAINLAND
-        ADCIRC code 1 — mainland boundary, no normal flux.
+        ADCIRC code 1 — island, no flow through the wall, free slip.
     ISLAND
-        ADCIRC code 11 — island boundary.
+        ADCIRC code 11 — island, no flow through the wall, no slip.
     MAINLAND_FLUX
-        ADCIRC code 20 — mainland with normal-flux specified.
+        ADCIRC code 20 — outer coast, no flow through the wall, free slip,
+        applied as a natural boundary condition. No flux is given.
     WALL
         Alias for ``MAINLAND`` (same int value). Retained because the
         faithful-port surface uses the name ``WALL`` for ADCIRC code 1.
 
     Notes
     -----
+    The names are older than the descriptions and stay for compatibility;
+    ``MAINLAND`` and ``MAINLAND_FLUX`` do not say what ADCIRC does with the
+    codes. :func:`admesh.triangulate` writes code 0 on the outer coast and
+    code 1 on islands. Use ``BoundarySegment.is_open`` to find open ocean:
+    comparing ``bc_type`` with ``OPEN`` also finds the coast.
+
     Codes outside this set are preserved on round-trip as plain
     ``int`` values in ``BoundarySegment.bc_type``. Use
     ``isinstance(bc, BoundaryType)`` to discriminate the named-vs-numeric

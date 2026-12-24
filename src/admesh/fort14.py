@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import io
 import os
+import warnings
 from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import BoundarySegment, Mesh
+from admesh.api import _LAND_COLUMNS, BoundarySegment, Mesh, _LandColumns
 from admesh.boundary_types import BoundaryType
 from admesh.share_hint import maybe_log_share_hint
 
@@ -31,6 +32,10 @@ if TYPE_CHECKING:
     from typing import BinaryIO, TextIO
 
 __all__ = ["Fort14ParseError", "read_fort14", "write_fort14"]
+
+# Land-boundary types whose paired nodes NVEL counts too. It does not count
+# those of a periodic boundary (94).
+_PAIRS_IN_NVEL = frozenset({4, 5, 24, 25, 64})
 
 
 # ---------------------------------------------------------------------------
@@ -154,6 +159,17 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
 
     After the title, blank lines are skipped and ``D`` is accepted as an
     exponent letter, as in the Fortran list-directed reads of ADCIRC.
+
+    The columns behind the node id of weirs (IBTYPE 3, 13, 23, 4, 24, 64),
+    pipes (5, 25) and periodic boundaries (94) become the ``back_nodes``,
+    ``heights`` and ``coeffs`` of the :class:`BoundarySegment`. Anything
+    behind them is a comment.
+
+    Warns
+    -----
+    UserWarning
+        If a row of such a segment lacks a column or has one that cannot be
+        read. The segment then keeps its node ids only.
 
     Raises
     ------
@@ -288,6 +304,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
             "integer NBOU",
         )
         cursor.next_line("'NVEL' total land-boundary node count")
+        # (IBTYPE, line number) of rows whose extra columns cannot be read.
+        unreadable: list[tuple[int, int]] = []
 
         for _ in range(n_land_segs):
             seg_line = cursor.next_line("land-segment 'NVELL IBTYPE' line")
@@ -301,6 +319,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
             )
             bc_code = _parse_int(seg_tokens[1], cursor, "integer IBTYPE")
             ids = np.empty(n_seg_nodes, dtype=np.int64)
+            columns = _LAND_COLUMNS.get(bc_code)
+            extra: list[list[float]] = []
             for j in range(n_seg_nodes):
                 tok = cursor.next_line(
                     f"land-segment node {j + 1} of {n_seg_nodes}"
@@ -315,12 +335,34 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                         f"node id in [1, {n_nodes}]", tok[0]
                     )
                 ids[j] = one_based - 1
+                if columns is not None:
+                    values = _parse_land_columns(tok[1:], columns, n_nodes, cursor)
+                    if values is None:
+                        unreadable.append((bc_code, cursor.line_no))
+                    else:
+                        extra.append(values)
+            fields: dict[str, np.ndarray] = {}
+            if columns is not None and 0 < n_seg_nodes == len(extra):
+                fields = _land_fields(extra, columns)
             boundaries.append(
                 BoundarySegment(
                     node_ids=ids,
                     bc_type=_coerce_bc(bc_code),
                     is_open=False,
+                    **fields,
                 )
+            )
+
+        if unreadable:
+            codes = ", ".join(str(code) for code in sorted({code for code, _ in unreadable}))
+            rows = "1 row" if len(unreadable) == 1 else f"{len(unreadable)} rows"
+            warnings.warn(
+                f"read_fort14 found {rows} of weir, pipe or periodic boundaries (IBTYPE {codes}) "
+                f"with missing or unreadable columns, the first at line {unreadable[0][1]}. The "
+                "segments concerned keep their node ids only, without paired nodes, heights and "
+                "coefficients, and a file written from this mesh does not contain them.",
+                UserWarning,
+                stacklevel=2,
             )
 
         # Bathymetry: only return when at least one node carries non-zero
@@ -338,6 +380,55 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
         )
     finally:
         handle.close()
+
+
+def _parse_land_columns(
+    tokens: list[str], columns: _LandColumns, n_nodes: int, cursor: _Cursor
+) -> list[float] | None:
+    """The numbers behind the node id of a land row, ``None`` if one is missing or unreadable.
+
+    A paired node comes first and is returned 0-based.
+    """
+    n_values = 0 if columns.n_coeffs is None else 1 + columns.n_coeffs
+    if len(tokens) < columns.paired + n_values:
+        return None
+    values: list[float] = []
+    try:
+        if columns.paired:
+            back_node = _parse_int(tokens[0], cursor, "paired node id")
+            if not 1 <= back_node <= n_nodes:
+                return None
+            values.append(back_node - 1)
+        for token in tokens[columns.paired : columns.paired + n_values]:
+            values.append(_parse_float(token, cursor, "height or coefficient"))
+    except Fort14ParseError:
+        return None
+    return values if np.isfinite(values).all() else None
+
+
+def _land_fields(rows: list[list[float]], columns: _LandColumns) -> dict[str, np.ndarray]:
+    """The :class:`BoundarySegment` fields for the rows of one segment."""
+    table = np.array(rows, dtype=np.float64)
+    fields: dict[str, np.ndarray] = {}
+    if columns.paired:
+        fields["back_nodes"] = table[:, 0].astype(np.int64)
+        table = table[:, 1:]
+    if columns.n_coeffs is not None:
+        fields["heights"] = table[:, 0].copy()
+        fields["coeffs"] = table[:, 1:].copy()
+    return fields
+
+
+def _land_rows(seg: BoundarySegment) -> Iterator[str]:
+    """The fort.14 rows of a land segment, one per node."""
+    for j, nid in enumerate(seg.node_ids):
+        row = [str(int(nid) + 1)]
+        if seg.back_nodes is not None:
+            row.append(str(int(seg.back_nodes[j]) + 1))
+        if seg.heights is not None and seg.coeffs is not None:
+            # repr gives the shortest text that reads back as the same number.
+            row += [repr(float(v)) for v in (seg.heights[j], *seg.coeffs[j])]
+        yield " ".join(row)
 
 
 def _coerce_bc(code: int) -> "BoundaryType | int":
@@ -363,6 +454,12 @@ def write_fort14(
 
     Applies 0-based → 1-based index conversion and elevation → depth sign
     flip. Coordinates are emitted with ``precision`` decimal places.
+
+    Weirs, pipes and periodic boundaries are written with their paired nodes,
+    heights and coefficients, at full precision. NVEL counts the paired nodes
+    of weirs and pipes as well, but not those of periodic boundaries (IBTYPE
+    94). A segment that has such a code but no such data is written with its
+    node ids only, and NVEL counts those; ADCIRC expects the missing columns.
 
     Parameters
     ----------
@@ -436,13 +533,17 @@ def write_fort14(
                 out.write(f"{int(nid) + 1}\n")
 
         n_land_nodes = sum(int(s.node_ids.size) for s in land_segs)
+        n_land_nodes += sum(
+            int(s.back_nodes.size)
+            for s in land_segs
+            if s.back_nodes is not None and int(s.bc_type) in _PAIRS_IN_NVEL
+        )
         out.write(f"{len(land_segs)}\n")
         out.write(f"{n_land_nodes}\n")
         for seg in land_segs:
             bc_code = int(seg.bc_type)
             out.write(f"{seg.node_ids.size} {bc_code}\n")
-            for nid in seg.node_ids:
-                out.write(f"{int(nid) + 1}\n")
+            out.write("".join(f"{row}\n" for row in _land_rows(seg)))
     finally:
         if close:
             out.close()

@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from admesh.api import Domain, Mesh
 
@@ -225,18 +227,49 @@ def load_domain_from_toml(path: str | Path) -> Domain:
 
 
 def _counterclockwise(mesh: Mesh) -> Mesh:
-    """``mesh`` with every element counterclockwise, as ADCIRC requires.
+    """``mesh`` with neighbouring elements turning the same way, each part counterclockwise.
 
     The boundary walk follows edges in element direction. Where neighbours
-    turn in opposite directions it stops and the ring is lost.
+    turn in opposite directions it stops and the ring is lost. Two neighbours
+    agree when they run along their common edge in opposite directions. The
+    sign of an element's own area is not enough: an element folded over the
+    rim has negative area but fits its neighbours. It decides only where the
+    neighbours cannot agree. Returns a copy when any element is turned.
     """
-    a, b, c = (mesh.nodes[mesh.elements[:, k]] for k in range(3))
-    u, v = b - a, c - a
-    clockwise = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0] < 0.0
-    if not clockwise.any():
+    elements = mesh.elements
+    n = len(elements)
+    if n == 0:
         return mesh
-    elements = np.where(clockwise[:, None], mesh.elements[:, ::-1], mesh.elements)
-    return dataclasses.replace(mesh, elements=elements)
+    a, b, c = (mesh.nodes[elements[:, k]] for k in range(3))
+    u, v = b - a, c - a
+    area = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+
+    # Side k of element t is entry 3 * t + k. Pair the two sides of every
+    # edge that exactly two elements share.
+    tail = elements.astype(np.int64).ravel()
+    head = np.roll(elements, -1, axis=1).astype(np.int64).ravel()
+    edge = np.minimum(tail, head) * len(mesh.nodes) + np.maximum(tail, head)
+    _, edge_id, count = np.unique(edge, return_inverse=True, return_counts=True)
+    order = np.argsort(edge_id, kind="stable")
+    order = order[count[edge_id[order]] == 2]
+    first, second = order[::2], order[1::2]
+    clash = tail[first] == tail[second]
+
+    # State t is element t as given and state t + n the element turned round.
+    # Linked states hold together, so each part shows up once per direction.
+    s, r = first // 3, second // 3
+    rows = np.concatenate([s, s + n])
+    cols = np.concatenate([np.where(clash, r + n, r), np.where(clash, r, r + n)])
+    links = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(2 * n, 2 * n))
+    _, state = connected_components(links, directed=False)
+    part_area = np.bincount(state, weights=np.concatenate([area, -area]))
+    cannot_agree = state[:n] == state[n:]
+    turn = np.where(cannot_agree, area < 0.0, part_area[state[:n]] < 0.0)
+    if not turn.any():
+        return mesh
+    return dataclasses.replace(
+        mesh, elements=np.where(turn[:, None], elements[:, ::-1], elements)
+    )
 
 
 def _fort14_rings(mesh) -> list[np.ndarray]:
@@ -276,10 +309,18 @@ def load_domain_from_fort14(path: str | Path) -> Domain:
     -------
     Domain
         Domain with polygon rings extracted from fort.14 boundaries.
+
+    Warns
+    -----
+    UserWarning
+        If the file has weir, pipe or periodic boundary data. A domain cannot
+        hold it, so a mesh generated from the domain lacks it.
     """
+    from admesh.api import _warn_land_data_lost
     from admesh.fort14 import read_fort14
 
     mesh = _counterclockwise(read_fort14(path))
+    _warn_land_data_lost(mesh, "load_domain_from_fort14", "A mesh generated from this domain")
     rings = _fort14_rings(mesh)
 
     if not rings:

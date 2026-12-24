@@ -29,15 +29,14 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import numpy as np
 from shapely import is_valid_reason  # type: ignore[import-untyped]
 from shapely.geometry import Polygon  # type: ignore[import-untyped]
 
-from admesh.api import BoundarySegment, Domain, Mesh, triangulate
-from admesh.boundary_types import BoundaryType
+from admesh.api import Domain, Mesh, triangulate
 from admesh.loaders import _domain_from_polygon
 
 __all__ = [
@@ -503,8 +502,10 @@ def mesh_from_description(data: dict[str, Any]) -> Mesh:
     Returns
     -------
     Mesh
-        Node coordinates in metres. The first boundary is the outer ring
-        (mainland). Every other boundary is one island.
+        Node coordinates in metres. The first boundary is the outer coast
+        (ADCIRC code 0). Every other boundary is one island (code 1, water
+        slips along the wall). For an island without slip, replace its segment
+        by one with ``BoundaryType.ISLAND`` (code 11).
 
     Raises
     ------
@@ -521,7 +522,7 @@ def mesh_from_description(data: dict[str, Any]) -> Mesh:
     :func:`admesh.triangulate`.
     """
     c = compile_description(data)
-    mesh = triangulate(
+    return triangulate(
         c.domain,
         h_max=c.h_max,
         h_min=c.h_min,
@@ -529,12 +530,6 @@ def mesh_from_description(data: dict[str, Any]) -> Mesh:
         seed=0,
         quality_gate=(0.0, 0.0),
     )
-    # Boundary rings come largest first, so the outer ring is the first one.
-    islands = tuple(
-        BoundarySegment(node_ids=s.node_ids, bc_type=BoundaryType.ISLAND, is_open=False)
-        for s in mesh.boundaries[1:]
-    )
-    return replace(mesh, boundaries=(*mesh.boundaries[:1], *islands))
 
 
 def description_from_text(

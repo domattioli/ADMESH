@@ -1,7 +1,7 @@
 # Valence balancing (issue #27)
 
 Edge-flip pass to balance the number of triangles meeting at each node.
-Targets interior valence 6 and boundary valence 4 by default.
+Targets valence 6 at interior nodes by default. Boundary nodes have no target.
 
 ## balance_valence_triangles
 

@@ -4,7 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Redo the boundary section of these files
+- `Domain.from_mesh(old_mesh)` followed by `triangulate()` could write the boundary node numbers of the OLD mesh into the new one. It happened when the new mesh had at least as many nodes as the highest old boundary number, usually when it was finer than the source. Meshes made from a registry name are included. 1.0.6, 1.1.0 and 1.2.0 have the fault; earlier releases were not checked. Nodes and triangles were right, the boundary section was not. Make such a mesh again with this version and write its `fort.14` or `.msh` file again.
+
+### Changed behaviour
+- **Boundary codes in written meshes.** `triangulate()` gives the outer coast ADCIRC code 0 (before: 1) and every island code 1 (as before). Every ring repeats its first node as its last node. This applies to `fort.14`, `.msh`, the browser app, and meshes generated from `Domain.from_mesh` or the registry. Nodes and triangles do not change. Segments declared in `Domain.bc_segments` are used as they are.
+  - Why: ADCIRC defines 0 as mainland and 1 as island, and both MATLAB versions of ADMESH write it that way. ADMESH+, adcircpy, pyschism, OCSMesh and SCHISM with WWM took our coast for an island. See `docs/research/fort14-boundary-codes.md`.
+  - What to do: old files still load and are not altered. Convert an old file if you add an open boundary to it or use it with such a tool; a converter is in `docs/api/io.md`. Code that joins the last node of a segment to the first, for example with `np.roll`, must drop the repeated node first. Use `segment.is_open`, not `bc_type == BoundaryType.OPEN`, to find open ocean: code 0 is also the coast.
+- Gmsh labels: a coast with code 0 is written as `land` and an island with code 1 as `island_slip` (code 1 was `mainland`). Files with the old labels are read as before. ADMESH 1.2.0 and earlier do not know the new labels and replace the code by the number of the physical group.
+- `print(mesh)` shows the code of each boundary and calls a coast with code 0 `LAND`, not `OPEN`.
+- `Domain.from_mesh`, `load_domain_from_fort14` and `write_msh` warn once when they drop the data of weirs, pipes and periodic boundaries, because a domain and a `.msh` file cannot hold it.
+- `read_msh` warns when it skips cells that are not 3-node triangles, 2-node lines or points, and raises `GmshParseError` when a file has surface cells but no 3-node triangle.
+
 ### Added
+- `read_fort14` and `write_fort14` keep the data of weirs (IBTYPE 3, 13, 23, 4, 24, 64), pipes (5, 25) and periodic boundaries (94). `BoundarySegment` has three new optional fields for it: `back_nodes` (0-based paired nodes), `heights` and `coeffs`. NVEL counts the paired nodes of weirs and pipes again, so the ADCIRC weir example is written with 403 instead of 271. `Mesh.equals` compares the new fields. A row that lacks a column gives a warning, and its segment keeps the node ids only.
 - #242: the browser app can draw a domain with islands by mouse, touch or keyboard, mesh it, and download `fort.14`, `.msh` or the domain as JSON.
 - #241, offline part: `admesh.description` builds a mesh and `fort.14` from a small, validated JSON description of a coastal shape. A caller can plug in a text provider; none is included. See `docs/domain-description.md`.
 
@@ -14,8 +27,32 @@ These fixes change some meshes. Each one has a named cause below.
 - Domains with several separate parts, because the bounding box now covers every ring.
 - Polygon domains at large coordinates such as UTM. Near the origin, 165 of 178 compared meshes are identical or differ by round-off; the other 13 keep their node counts and quality.
 - `medial_method="octree"`. The default `triangulate()` path does not use it.
+- Calls with a `size_field` or `user_contribs` finer than `h_max`, with `h_min` but no `h_max`, or with `medial_method` but no `h_max`.
+- Meshes made with `build_h`, which includes `triangulate(channel_refine=True, boundary="free")`, and `triangulate(medial_method="grid")` on shapes without a medial axis, such as a disk.
+- `triangulate(channel_refine=True, boundary="free")` starts from the smallest size in its field instead of always `h_max / 8`. A shape without narrow channels or corners is no longer refined everywhere: a disk of radius 1 with `h_max=0.2` has 88 nodes, as without `channel_refine`, instead of 3699. Channels are still resolved: a 2 x 0.15 rectangle with `h_max=0.2` has 275 nodes instead of 437. Corners are still refined too. `boundary="fixed"` changes only for domains without a polygon outline and with `background="octree"`.
+- Meshes made from a mesh in several parts.
+- Meshes changed by `balance_valence_triangles`.
+
+### Faster
+- #216: The solver loop and the placement of boundary nodes are faster. Both give the same result as before, bit for bit. Whole calls against the state before, one thread:
+  - WNAT test mesh (`h_max=0.5`), `boundary="fixed"`: 7.6 to 4.6 s with the C++ extension (1.65x), 10.2 to 4.7 s without it (2.2x). `boundary="free"`: 2.5x and 2.1x. So the goal of #216, twice as fast on WNAT, is met except for `"fixed"` with the extension.
+  - ENPAC outline (10,365 vertices, `h_max=1`), `boundary="fixed"`: 14.2 to 2.5 s, and 9.4 to 0.25 GB of memory.
+  - Domains of a few hundred nodes take between the same time and 1.7x less.
+  - Set the environment variable `ADMESH_ACCEL=0` to run the reference solver loop instead.
 
 ### Fixed
+- `size_field` and `user_contribs` finer than `h_max` are honoured. Before, the elements were 1.5 to 2.9 times as large as asked for. `h_min` alone no longer refines only the boundary. `medial_method` without `h_max` works in any unit. Invalid sizes (NaN, infinite, zero or negative) are replaced with a warning. If the smallest size needs too much memory, a larger one is used and a warning names both.
+- `build_h` follows the MATLAB driver in three points where the port differed. Mesh quality mostly improves; how much depends on the shape and on the terms used.
+  - It pads its background grid by `hmax` on every side. Before, points at the edge of the box could get the size `hmax` next to a fine region. With all three fixes and medial sizing, the minimum quality of the L, dumbbell, funnel and square test meshes went from 0.08-0.33 to 0.61-0.81. With curvature sizing as well, a T shape went from 0.20-0.40 to 0.22-0.43 and an ellipse from 0.19-0.58 to 0.44-0.61. A grid spacing far below `hmax` needs more memory than before.
+  - It limits the size gradient in the whole interior, not only near the boundary. A depth step in open water now gives a gradual change of size, and about twice as many nodes in the test basin.
+  - An empty medial axis means "infinitely far away" and no longer refines the boundary. The unit disk with `medial_method="grid"`, `h_max=0.25` and `h_min=0.05` has 55 nodes instead of 74.
+  - Cost: with `curvature_scale` set, channels 4 to 5 grid cells wide now get elements 3 to 4 times smaller than the MATLAB formula gives. `docs/PORTING_NOTES.md` explains why.
+- `Domain.from_mesh` keeps every part of a mesh in several parts, whatever the element winding. Remeshing the ADCIRC weir example at `h_max=3000` gives 319 nodes instead of 183; minimum quality goes from 0.543 to 0.373, because one element spans a weir gap narrower than the element size. A boundary ring that passes many corner contacts is no longer lost.
+- `balance_valence_triangles` no longer returns clockwise, overlapping or duplicate triangles. It flips an edge only when the two triangles form a strictly convex quadrilateral and the new edge does not exist yet, and it keeps the node order of the input. Results are the same at UTM coordinates as near the origin. The order of nodes in flipped `elements` rows changes. An unused last node no longer raises `IndexError` in `balance_valence_triangles` and `get_valence_report`.
+- `.msh` files held one line too few for each boundary ring: the closing edge was missing.
+- The descriptions of `BoundaryType` match ADCIRC: 1 is an island with free slip, 11 an island without slip, 20 an outer coast without flow. Names and numbers are unchanged.
+- The valence snippet in the quickstart uses the real argument and result names. The docs no longer claim a boundary valence target of 4.
+- `benchmarks/bench_speed.py --shares` no longer fails when the compiled force step is not built.
 - #247: the compiled distmesh step is bit-identical to the NumPy step, so the mesh no longer depends on whether the extension was built. Bar indices out of range and wrong array shapes now raise an error.
 - Meshes at projected coordinates (UTM) no longer lose nodes or overlap. Fixed mode keeps every `Domain.pfix` point. A kept point can lower the minimum quality, so the default quality gate can now raise where it passed before.
 - The bounding box of a loaded domain covers every ring, not only the first.

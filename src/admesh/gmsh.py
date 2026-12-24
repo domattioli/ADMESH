@@ -12,19 +12,26 @@ Conventions, confined to this I/O boundary:
   back ``bathymetry=None``.
 - Each boundary segment becomes its own dim-1 physical group named
   ``<label>_<segindex>`` so order and per-segment identity round-trip.
-  ``<label>`` maps to a :class:`~admesh.boundary_types.BoundaryType`
-  via :data:`LABEL_TO_BC` (``open`` ↔ OPEN, ``mainland`` ↔ MAINLAND,
-  ``island`` ↔ ISLAND, ``mainland_flux`` ↔ MAINLAND_FLUX). Unmapped
+  ``<label>`` maps to an ADCIRC code via :data:`LABEL_TO_BC`: ``land`` is
+  the outer coast (0), ``island_slip`` an island with free slip (1),
+  ``island`` an island without slip (11), ``mainland_flux`` is 20. Unmapped
   ADCIRC codes round-trip as a plain ``int`` via the ``bc<code>`` name,
   mirroring fort.14's unmapped-code handling. The label also carries the
   fort.14 block: ``open`` is code 0 in the open block, ``open_bc<code>``
   is any other code in the open block, and every other label is a land
-  segment. Code 0 in the land block (ADCIRC's external mainland boundary)
-  is written as ``bc0`` so that it does not read back as open ocean.
+  segment.
+- Labels of older files are still read: ``mainland`` is code 1 and ``bc0``
+  is code 0 in the land block. They are no longer written.
 - The lines of one dim-1 group are joined into node paths, whatever their
   order and direction in the file. A group that holds several separate
   curves, or curves that branch, gives one segment per path.
 - Triangles are emitted under a single dim-2 physical group ``domain``.
+
+Only 3-node triangles and 2-node lines are read. The reader warns with a
+count per type when it skips other cells, and raises
+:class:`GmshParseError` when a file has surface cells but no 3-node
+triangle. Single points (type 15) carry no mesh data and are skipped
+silently.
 
 Only ASCII format 2.2 is supported; the reader raises
 :class:`GmshParseError` on a binary or v4 header rather than guessing.
@@ -35,11 +42,13 @@ output.
 from __future__ import annotations
 
 import os
+import warnings
+from collections import Counter
 from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import BoundarySegment, Mesh
+from admesh.api import BoundarySegment, Mesh, _warn_land_data_lost
 from admesh.boundary_types import BoundaryType
 from admesh.fort14 import _open_text
 
@@ -51,16 +60,41 @@ __all__ = ["GmshParseError", "read_msh", "write_msh", "LABEL_TO_BC"]
 # Gmsh element type codes (ASCII v2.2 spec, §9.1): 2-node line, 3-node triangle.
 _GMSH_LINE = 1
 _GMSH_TRI = 2
+_GMSH_POINT = 15
 
-# label ↔ BoundaryType. "open" implies the open block, the others the land block.
+# Cell types the reader cannot represent. Types without a name are reported by number.
+_SKIPPED_SURFACE_CELLS: dict[int, str] = {
+    3: "4-node quadrangle",
+    9: "6-node triangle",
+    10: "9-node quadrangle",
+    16: "8-node quadrangle",
+    20: "9-node triangle",
+    21: "10-node triangle",
+    22: "12-node triangle",
+    23: "15-node triangle",
+    24: "15-node triangle (incomplete)",
+    25: "21-node triangle",
+}
+_SKIPPED_OTHER_CELLS: dict[int, str] = {
+    4: "4-node tetrahedron",
+    5: "8-node hexahedron",
+    6: "6-node prism",
+    7: "5-node pyramid",
+    8: "3-node line",
+}
+
+# label → code. "open" implies the open block, the others the land block.
 LABEL_TO_BC: dict[str, BoundaryType] = {
     "open": BoundaryType.OPEN,
-    "mainland": BoundaryType.MAINLAND,
+    "land": BoundaryType(0),
+    "island_slip": BoundaryType(1),
+    "mainland": BoundaryType.MAINLAND,  # older files; written as "island_slip" today
     "island": BoundaryType.ISLAND,
     "mainland_flux": BoundaryType.MAINLAND_FLUX,
 }
-_BC_TO_LABEL: dict[int, str] = {
-    int(BoundaryType.MAINLAND): "mainland",
+_BC_TO_LABEL: dict[int, str] = {  # land block
+    0: "land",
+    1: "island_slip",
     int(BoundaryType.ISLAND): "island",
     int(BoundaryType.MAINLAND_FLUX): "mainland_flux",
 }
@@ -122,8 +156,7 @@ class _Cursor:
 def _label_to_bc(label: str) -> tuple["BoundaryType | int", bool]:
     """Map a physical-group base label to (bc_type, is_open)."""
     if label in LABEL_TO_BC:
-        bc = LABEL_TO_BC[label]
-        return bc, bc is BoundaryType.OPEN
+        return LABEL_TO_BC[label], label == "open"
     is_open = label.startswith("open_bc")
     code = label.removeprefix("open_")
     if code.startswith("bc"):
@@ -155,7 +188,14 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
     Raises
     ------
     GmshParseError
-        If the file is not ASCII Gmsh format 2.x or is otherwise malformed.
+        If the file is not ASCII Gmsh format 2.x or is otherwise malformed,
+        or if it has surface cells but no 3-node triangle.
+
+    Warns
+    -----
+    UserWarning
+        If cells other than 3-node triangles, 2-node lines and points were
+        skipped. The message gives the count per cell type.
     """
     lines, handle = _open_text(path)
     cursor = _Cursor(lines)
@@ -166,6 +206,7 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
         tris: list[tuple[int, int, int]] = []
         # physical tag -> ordered list of (a, b) 0-based line endpoints
         lines_by_tag: dict[int, list[tuple[int, int]]] = {}
+        skipped: Counter[int] = Counter()
         saw_nodes = False
 
         while True:
@@ -225,7 +266,8 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                             raise cursor.fail("2 line node ids", " ".join(p))
                         phys = tags[0] if tags else 0
                         lines_by_tag.setdefault(phys, []).append((conn[0], conn[1]))
-                    # Other element types (points, quads, …) ignored for MVP.
+                    elif etype != _GMSH_POINT:
+                        skipped[etype] += 1
                     if saw_nodes and etype in (_GMSH_TRI, _GMSH_LINE):
                         for nid in conn:
                             if nid not in coords:
@@ -235,6 +277,21 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
 
         if not saw_nodes:
             raise cursor.fail("a $Nodes section", "<none>")
+
+        if skipped:
+            cell_names = _SKIPPED_SURFACE_CELLS | _SKIPPED_OTHER_CELLS
+            counts = ", ".join(
+                f"{count} x {cell_names.get(etype, f'cell of Gmsh type {etype}')}"
+                for etype, count in sorted(skipped.items())
+            )
+            if not tris and not skipped.keys().isdisjoint(_SKIPPED_SURFACE_CELLS):
+                raise cursor.fail("at least one 3-node triangle", counts)
+            warnings.warn(
+                f"read_msh skipped {counts}. Only 3-node triangles and 2-node lines "
+                "are read, so the mesh lacks the area or boundary of the skipped cells.",
+                UserWarning,
+                stacklevel=2,
+            )
 
         return _assemble_mesh(coords, tris, lines_by_tag, names, cursor)
     finally:
@@ -393,9 +450,16 @@ def write_msh(
     ------
     ValueError
         If ``precision < 1``.
+
+    Warns
+    -----
+    UserWarning
+        If the mesh has weir, pipe or periodic boundary data. A ``.msh`` file
+        keeps the boundary code and the node ids of such a segment only.
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")
+    _warn_land_data_lost(mesh, "write_msh", "The .msh file")
 
     bathy = (
         mesh.bathymetry

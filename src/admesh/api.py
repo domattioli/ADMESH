@@ -18,7 +18,7 @@ import functools
 import os
 import warnings
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, NamedTuple
 
 import numpy as np
 
@@ -27,12 +27,36 @@ from admesh.boundary_types import BoundaryType
 if TYPE_CHECKING:
     from typing import TextIO
 
+    from shapely.geometry import MultiPolygon, Polygon
+
 __all__ = [
     "BoundarySegment",
     "Mesh",
     "Domain",
     "triangulate",
 ]
+
+
+class _LandColumns(NamedTuple):
+    """What follows the node id in the rows of one fort.14 land-boundary type."""
+
+    paired: bool  # a node across the weir, pipe or periodic boundary
+    n_coeffs: int | None  # coefficients behind the crest height; None: no height either
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        """The :class:`BoundarySegment` fields that hold these columns."""
+        return ("back_nodes",) * self.paired + ("heights", "coeffs") * (self.n_coeffs is not None)
+
+
+# IBTYPE codes whose rows carry more than the node id. The column order is in
+# docs/PORTING_NOTES.md, "Weir, pipe and periodic boundaries".
+_LAND_COLUMNS: dict[int, _LandColumns] = {
+    **dict.fromkeys((3, 13, 23), _LandColumns(paired=False, n_coeffs=1)),
+    **dict.fromkeys((4, 24, 64), _LandColumns(paired=True, n_coeffs=2)),
+    **dict.fromkeys((5, 25), _LandColumns(paired=True, n_coeffs=5)),
+    94: _LandColumns(paired=True, n_coeffs=None),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,11 +76,29 @@ class BoundarySegment:
         ``True`` iff this segment lives in the fort.14 *open* boundary
         block. Tracked separately from ``bc_type`` so uncommon ADCIRC
         codes that may appear in either block round-trip faithfully.
+    back_nodes
+        Shape ``(N,)``, dtype ``int64``, **0-based**. The node across the
+        boundary for each of ``node_ids``: two-sided weirs (IBTYPE 4, 24,
+        64), pipes (5, 25) and periodic boundaries (94). Otherwise ``None``.
+    heights
+        Shape ``(N,)``, ``float64``. Crest height per node of a weir or pipe
+        boundary (IBTYPE 3, 13, 23, 4, 24, 64, 5, 25). Otherwise ``None``.
+    coeffs
+        Shape ``(N, K)``, ``float64``, in fort.14 column order. IBTYPE 3, 13
+        and 23: supercritical flow coefficient. 4, 24 and 64: subcritical,
+        supercritical. 5 and 25: the same two, then pipe height, pipe
+        coefficient, pipe diameter. Otherwise ``None``.
+
+    A type has all of its fields or none of them. A segment with a weir, pipe
+    or periodic code and no such data is allowed; it holds node ids only.
     """
 
     node_ids: np.ndarray
     bc_type: BoundaryType | int
     is_open: bool
+    back_nodes: np.ndarray | None = None
+    heights: np.ndarray | None = None
+    coeffs: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         ids = self.node_ids
@@ -77,6 +119,69 @@ class BoundarySegment:
                 "BoundarySegment.node_ids contains negative indices "
                 "(must be 0-based and non-negative)"
             )
+        if self._has_land_data():
+            self._check_land_data()
+
+    def _has_land_data(self) -> bool:
+        """True if the segment holds weir, pipe or periodic boundary data."""
+        return not (self.back_nodes is None and self.heights is None and self.coeffs is None)
+
+    def _check_land_data(self) -> None:
+        """Raise unless the optional arrays fit the boundary type and the nodes."""
+        code, n = int(self.bc_type), self.node_ids.size
+        given = tuple(
+            name for name in ("back_nodes", "heights", "coeffs") if getattr(self, name) is not None
+        )
+        columns = _LAND_COLUMNS.get(code)
+        if self.is_open or columns is None:
+            block = "open" if self.is_open else "land"
+            raise ValueError(
+                f"BoundarySegment of IBTYPE {code} in the {block} block has no {', '.join(given)}"
+            )
+        if given != columns.fields:
+            raise ValueError(
+                f"BoundarySegment of IBTYPE {code} needs {', '.join(columns.fields)} together "
+                f"and nothing else, got {', '.join(given)}"
+            )
+        shapes = {"back_nodes": (n,), "heights": (n,), "coeffs": (n, columns.n_coeffs)}
+        for name in given:
+            values = getattr(self, name)
+            dtype = np.int64 if name == "back_nodes" else np.float64
+            if not isinstance(values, np.ndarray):
+                raise TypeError(
+                    f"BoundarySegment.{name} must be a numpy.ndarray, got {type(values).__name__}"
+                )
+            if values.shape != shapes[name] or values.dtype != dtype:
+                raise ValueError(
+                    f"BoundarySegment.{name} of IBTYPE {code} must be {np.dtype(dtype)} with shape "
+                    f"{shapes[name]}, got {values.dtype} with shape {values.shape}"
+                )
+        if self.back_nodes is not None and n > 0 and self.back_nodes.min() < 0:
+            raise ValueError(
+                "BoundarySegment.back_nodes contains negative indices "
+                "(must be 0-based and non-negative)"
+            )
+
+
+def _warn_land_data_lost(mesh: Mesh, step: str, result: str) -> None:
+    """Warn the caller of ``step`` if ``mesh`` has weir, pipe or periodic data."""
+    codes = sorted({int(seg.bc_type) for seg in mesh.boundaries if seg._has_land_data()})
+    if codes:
+        warnings.warn(
+            f"{step} drops the paired nodes, heights and coefficients of weir, pipe and periodic "
+            f"boundaries (IBTYPE {', '.join(map(str, codes))}). {result} does not contain them.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
+def _same_optional(
+    a: np.ndarray | None, b: np.ndarray | None, same: Callable[[np.ndarray, np.ndarray], bool]
+) -> bool:
+    """Compare two arrays that may both be ``None``."""
+    if a is None or b is None:
+        return a is b
+    return a.shape == b.shape and bool(same(a, b))
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,8 +279,9 @@ class Mesh:
     def equals(self, other: "Mesh", *, atol: float = 1e-10, rtol: float = 0.0) -> bool:
         """Tolerance-aware equality check for round-trip tests.
 
-        Connectivity (``elements``, per-segment BC labels and node ids)
-        is compared exactly; coordinates and bathymetry use
+        Connectivity (``elements``, per-segment BC labels, node ids and
+        paired nodes) is compared exactly; coordinates, bathymetry and the
+        heights and coefficients of weirs and pipes use
         ``np.allclose`` with the supplied tolerances. ``quality`` is
         ignored — it's a derived attribute and the round-trip path
         does not preserve it.
@@ -208,6 +314,13 @@ class Mesh:
                 return False
             if not np.array_equal(a.node_ids, b.node_ids):
                 return False
+            if not _same_optional(a.back_nodes, b.back_nodes, np.array_equal):
+                return False
+            close = functools.partial(np.allclose, atol=atol, rtol=rtol)
+            if not _same_optional(a.heights, b.heights, close):
+                return False
+            if not _same_optional(a.coeffs, b.coeffs, close):
+                return False
         return True
 
     def __repr__(self) -> str:
@@ -238,12 +351,14 @@ class Mesh:
         if self.boundaries:
             lines.append(f"  boundaries: {self.n_boundaries} segments")
             for i, seg in enumerate(self.boundaries):
-                if isinstance(seg.bc_type, BoundaryType):
-                    label = seg.bc_type.name
-                else:
-                    label = f"code={int(seg.bc_type)}"
+                code = int(seg.bc_type)
+                label = f"code={code}"
+                if code == 0 and not seg.is_open:
+                    label = f"LAND {label}"  # the member for 0 is named OPEN
+                elif isinstance(seg.bc_type, BoundaryType):
+                    label = f"{seg.bc_type.name} {label}"
                 lines.append(
-                    f"    [{i}] {label:<13} ({seg.node_ids.size} nodes)"
+                    f"    [{i}] {label:<21} ({seg.node_ids.size} nodes)"
                 )
         else:
             lines.append("  boundaries: none")
@@ -298,23 +413,39 @@ class Domain:
     def from_mesh(cls, mesh: "Mesh") -> "Domain":
         """Recover a multiply-connected domain from a mesh.
 
-        Extracts the boundary rings from the mesh, identifies the outer ring
-        (by signed area), and constructs a Domain suitable for re-triangulation.
+        Extracts the boundary rings from the mesh, tells the outer ring of each
+        part from the holes by turning direction, and constructs a Domain
+        suitable for re-triangulation. The mesh may consist of several separate
+        parts and its elements may turn either way; it is not modified.
+
+        Elements must not overlap. Where separate parts lie on top of each
+        other, points covered twice can come out as outside the domain.
 
         Parameters
         ----------
         mesh : Mesh
-            Source mesh with nodes and elements.
+            Source mesh with nodes and elements. A domain cannot hold weir,
+            pipe or periodic boundary data; if the mesh has any, a
+            ``UserWarning`` says that it is dropped.
 
         Returns
         -------
         Domain
             Domain with SDF derived from mesh boundary and interior bathymetry
             (if available), and bc_segments recovered from the mesh boundary.
+            Those segments hold node ids of ``mesh``, so :func:`triangulate`
+            does not copy them to its output; it derives the boundary of the
+            new mesh instead.
         """
+        from admesh.loaders import _counterclockwise
+
+        # The ring walk follows the element direction. When neighbours turn the
+        # same way no ring is lost, and with every part counterclockwise outer
+        # rings run counterclockwise and holes clockwise.
+        mesh = _counterclockwise(mesh)
 
         # Extract boundary segments (rings) from the mesh
-        bc_segments = _derive_boundary_segments(mesh.elements, mesh.nodes)
+        bc_segments = _SourceMeshSegments(_derive_boundary_segments(mesh.elements, mesh.nodes))
         if not bc_segments:
             raise ValueError("Mesh has no boundary (is it fully 2D connected?)")
 
@@ -325,6 +456,7 @@ class Domain:
             float(mesh.nodes[:, 0].max()),
             float(mesh.nodes[:, 1].max()),
         )
+        _warn_land_data_lost(mesh, "Domain.from_mesh", "A mesh generated from this domain")
 
         # Build SDF using:
         #  1. Dense-sampled boundary polyline for accurate distance (fixes #38 gradient spikes)
@@ -332,18 +464,13 @@ class Domain:
         #     walk in _derive_boundary_segments which now produces closed rings even for
         #     real-world ADCIRC meshes with pinch-point boundary nodes.
 
-        outer_ring_nodes = bc_segments[0].node_ids
-        outer_ring_pts = mesh.nodes[outer_ring_nodes]
-        hole_rings_pts = [mesh.nodes[seg.node_ids] for seg in bc_segments[1:]]
-
         # Exact signed distance with vectorized shapely 2 (contains_xy +
         # distance to the ring boundary). Replaced a per-point in_polygon
         # test plus a KD-tree over a diag/500 resample of the rings, which
         # was ~9x slower and off by up to ~diag/1000 near the coast.
         import shapely
-        from shapely.geometry import Polygon as _Polygon
 
-        _poly = _Polygon(outer_ring_pts, [np.asarray(h) for h in hole_rings_pts])
+        _poly = _polygon_from_rings([mesh.nodes[seg.node_ids] for seg in bc_segments])
         shapely.prepare(_poly)
         _bnd = _poly.boundary
         shapely.prepare(_bnd)
@@ -365,6 +492,52 @@ class Domain:
             bathy_interp = None
 
         return cls(sdf=sdf, bbox=bbox, bc_segments=bc_segments, bathymetry=bathy_interp)
+
+
+class _SourceMeshSegments(tuple[BoundarySegment, ...]):
+    """Boundary segments whose node ids belong to the mesh a domain came from.
+
+    They describe the source mesh. :func:`triangulate` must not hand them on:
+    in the new mesh the same ids name unrelated nodes.
+    """
+
+    __slots__ = ()
+
+
+def _signed_area(ring: np.ndarray) -> float:
+    """Area of a ring of points: positive when it runs counterclockwise."""
+    x, y = (ring - ring[0]).T
+    return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+
+
+def _polygon_from_rings(rings: "list[np.ndarray]") -> "Polygon | MultiPolygon":
+    """Polygon of a mesh from its boundary rings, sorted by area, largest first.
+
+    Counterclockwise rings bound a part and clockwise rings bound a hole. Each
+    hole goes to the smallest part around it, so that a part may lie inside a
+    hole of another part.
+    """
+    import shapely
+    from shapely.geometry import MultiPolygon, Polygon
+
+    areas = [_signed_area(ring) for ring in rings]
+    parts = [k for k, area in enumerate(areas) if area > 0.0]
+    if len(parts) < 2:
+        return Polygon(rings[0], rings[1:])
+
+    outlines = {k: Polygon(rings[k]) for k in parts}
+    holes: dict[int, list[np.ndarray]] = {k: [] for k in parts}
+    for k, area in enumerate(areas):
+        if k in holes:
+            continue
+        # A part inside this hole can cover the sample point too, but it is
+        # smaller than the hole.
+        sample = Polygon(rings[k]).representative_point()
+        around = [
+            j for j in parts if areas[j] > -area and shapely.contains(outlines[j], sample)
+        ]
+        holes[around[-1] if around else parts[0]].append(rings[k])
+    return MultiPolygon([Polygon(rings[k], holes[k]) for k in parts])
 
 
 # ---------------------------------------------------------------------------
@@ -516,8 +689,9 @@ def _derive_boundary_segments(
             ring = [start]
             prev, cur = start, first_step
             used_edges.add((start, first_step))
-            guard = len(next_nodes) + 2
-            while cur != start and guard > 0:
+            # Every step uses up one boundary edge, so the walk ends. A ring can
+            # have more edges than nodes: it may pass a pinch node repeatedly.
+            while cur != start:
                 ring.append(cur)
                 candidates = [
                     v for v in next_nodes.get(cur, [])
@@ -528,7 +702,6 @@ def _derive_boundary_segments(
                     break
                 used_edges.add((cur, nxt))
                 prev, cur = cur, nxt
-                guard -= 1
             if cur == start and len(ring) >= 3:
                 rings.append(ring)
                 visited.update(ring)
@@ -542,6 +715,32 @@ def _derive_boundary_segments(
         BoundarySegment(
             node_ids=np.asarray(ring, dtype=np.int64),
             bc_type=default_bc,
+            is_open=False,
+        )
+        for ring in rings
+    )
+
+
+def _coast_and_islands(
+    rings: tuple[BoundarySegment, ...], nodes: np.ndarray
+) -> tuple[BoundarySegment, ...]:
+    """Boundary rings as a mesh reports them: coast code 0, islands code 1, closed.
+
+    The mesh lies to the left of a ring, so a counterclockwise ring is the
+    outer coast of a part and a clockwise ring is an island. The order of the
+    rings cannot tell: a mesh may have several parts. A ring that touches
+    itself at a pinch node gets one code, from the sign of its whole area.
+    So parts that hang together at single nodes share one coast, code 0, and a
+    hole with a part in it that touches the rim at a node is one island, code 1.
+
+    Every ring repeats its first node at the end. ADCIRC closes only island
+    codes itself; with code 0 the last edge would stay without a boundary.
+    See ``docs/research/fort14-boundary-codes.md``.
+    """
+    return tuple(
+        BoundarySegment(
+            node_ids=np.append(ring.node_ids, ring.node_ids[0]),
+            bc_type=BoundaryType(0 if _signed_area(nodes[ring.node_ids]) > 0.0 else 1),
             is_open=False,
         )
         for ring in rings
@@ -726,6 +925,109 @@ def _medial_contribution(
     leaf_inside = np.array([leaf.D < 0.0 for leaf in tree.leaves])
     floor = float(h_leaf[leaf_inside].min()) if leaf_inside.any() else h_max
     return _medial_leaf_lookup(tree, h_leaf), floor
+
+
+# Limits on the seeding of a size field finer than ``h_max``. The solver
+# evaluates the size on a lattice of the smallest size, then compares every
+# node it keeps with every fixed point, at about 45 bytes per pair.
+_MAX_LATTICE_NODES = 2_000_000
+_MAX_SEED_PAIRS = 100_000_000
+
+
+def _finite_sizes(fh: Callable, fill: float, name: str) -> Callable:
+    """Return ``fh`` with NaN, infinite and non-positive sizes set to ``fill``.
+
+    One such value makes every force in the solver NaN, which leaves a mesh of
+    the boundary nodes alone. Warns once, the first time it happens.
+    """
+    warned = False
+
+    def g(pts):
+        nonlocal warned
+        h = np.asarray(fh(pts), dtype=np.float64)
+        bad = ~(np.isfinite(h) & (h > 0.0))
+        if not bad.any():
+            return h
+        if not warned:
+            warned = True
+            warnings.warn(
+                f"size field {name!r} produced {int(bad.sum())} invalid value(s) "
+                f"(NaN / infinite / non-positive) at {len(h)} points; "
+                f"using {fill:.6g} there",
+                UserWarning,
+                stacklevel=3,
+            )
+        return np.where(bad, fill, h)
+
+    return g
+
+
+def _at_least(fh: Callable, floor: float) -> Callable:
+    """Return ``fh`` with sizes below ``floor`` raised to ``floor``."""
+
+    def g(pts):
+        return np.maximum(fh(pts), floor)
+
+    return g
+
+
+def _smallest_size(
+    fh: Callable,
+    sdf: Callable,
+    bbox,
+    rings: list[np.ndarray],
+    n_fixed: int,
+    h0: float,
+    h_min: float | None,
+) -> tuple[float, float]:
+    """Smallest size ``fh`` asks for inside the domain, and the one to use.
+
+    Samples the rings and a lattice, and refines the lattice until its spacing
+    resolves the smallest size found. The first lattice has 2e4 points or the
+    spacing ``h0``, whichever is finer; a dip narrower than that can be missed.
+
+    The two results differ when the size asked for would exceed
+    ``_MAX_LATTICE_NODES`` or ``_MAX_SEED_PAIRS``. The size to use is then the
+    smallest one within both limits, at most ``h0``.
+    """
+    x0, y0, x1, y1 = (float(v) for v in bbox)
+    area = (x1 - x0) * (y1 - y0)
+    step_min = float(np.sqrt(area / _MAX_LATTICE_NODES))
+    asked = np.inf
+    step = max(min(h0, float(np.sqrt(area / 2e4))), step_min)
+    while True:
+        X, Y = np.meshgrid(np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step))
+        q = np.column_stack([X.ravel(), Y.ravel()])
+        parts, ds = [q[np.asarray(sdf(q)).reshape(-1) < 0.0]], [np.empty(0)]
+        for r in rings:
+            d = np.roll(r, -1, axis=0) - r
+            length = np.linalg.norm(d, axis=1)
+            n = np.maximum(np.ceil(length / step), 1.0).astype(np.int64)
+            i = np.repeat(np.arange(len(r)), n)
+            k = np.arange(len(i)) - np.repeat(np.cumsum(n) - n, n)
+            parts.append(r[i] + (k / n[i])[:, None] * d[i])  # starts at the vertex
+            ds.append((length / n)[i])
+        h = np.asarray(fh(np.vstack(parts)), dtype=np.float64)
+        if not len(h):
+            return h0, h0
+        asked = min(asked, float(h.min()))
+        if asked >= step or step <= step_min:
+            break
+        step = max(asked, step_min)
+    if h_min is not None:
+        asked = max(asked, float(h_min))
+
+    h_in, h_ring = h[: len(parts[0])], h[len(parts[0]):]
+    ds_ring = np.concatenate(ds)
+
+    def pairs(size):
+        nodes = 2.0 / np.sqrt(3.0) * (step / np.maximum(h_in, size)) ** 2
+        return nodes.sum() * (n_fixed + (ds_ring / np.maximum(h_ring, size)).sum())
+
+    used = max(asked, step_min)
+    while used < h0 and pairs(used) > _MAX_SEED_PAIRS:
+        used *= 1.1
+    return asked, min(used, h0)
 
 
 def _split_collinear(p: np.ndarray, t: np.ndarray, tol: float = 1e-9) -> np.ndarray:
@@ -939,6 +1241,33 @@ def _translate_domain(domain: Domain, origin: np.ndarray) -> Domain:
     return dataclasses.replace(domain, **new)  # type: ignore[arg-type]
 
 
+def _solve(port_domain, h0: float, fh: Callable | None, opts: dict) -> tuple:
+    """Run distmesh on a port ``Domain`` and return ``(p, t)``.
+
+    The loop in :mod:`admesh._accel.distmesh2d` returns the port's mesh bit for
+    bit in less time (#216). ``ADMESH_ACCEL=0`` in the environment runs the port
+    itself. So does replacing a function of ``admesh._stages.routine``, as
+    benchmarks and tests do to time or stub the solver.
+    """
+    from admesh._stages import distmesh, routine
+
+    if (
+        os.environ.get("ADMESH_ACCEL", "1").strip().lower() in ("0", "false")
+        or routine.distmesh2d is not distmesh.distmesh2d
+        or routine.triangulate.__module__ != routine.__name__
+    ):
+        return routine.triangulate(port_domain, h0=h0, fh=fh, **opts)
+
+    from admesh._accel.distmesh2d import distmesh2d
+
+    # The port also seeds along boundary_polygon. triangulate has done that before:
+    # the seeds are fixed points by now, or there are none.
+    pfix = port_domain.fixed_points
+    return distmesh2d(
+        port_domain.fd, fh, h0, port_domain.bbox, pfix if pfix.size else None, **opts
+    )
+
+
 def triangulate(
     domain: Domain | str | "os.PathLike[str]",
     *,
@@ -974,11 +1303,19 @@ def triangulate(
     h_max : float or None
         Target maximum edge length. If None, defaults to bbox_diagonal / 20.
     h_min : float or None
-        Minimum edge length for size field composition.
+        Minimum edge length for size field composition. Without a size field
+        it does not refine: the target stays ``h_max`` or its default.
     size_field : callable or None
-        Pre-composed size field function.
+        Pre-composed size field function: target edge length at ``(N, 2)``
+        points. Sizes below ``h_max`` lower the initial lattice spacing of the
+        generator to the smallest size in the domain, but not below ``h_min``.
+        That size is found by sampling; a dip narrower than about 1/140 of the
+        bounding box can be missed. If it needs too much memory, a larger size
+        is used and a ``UserWarning`` names both. NaN, infinite and
+        non-positive sizes are replaced by ``h_max`` with a ``UserWarning``.
     user_contribs : tuple of callables
-        User-defined size field contributions.
+        User-defined size field contributions. Sizes below ``h_max`` work as
+        for ``size_field``.
     combine : callable
         Function to combine multiple size fields (default: np.minimum.reduce).
     background : str
@@ -1033,9 +1370,10 @@ def triangulate(
         Build a channel-aware size field (``build_h`` with medial-axis and
         curvature terms, then ``limit_gradient`` with g=0.2) so narrow
         channels get interior nodes. ``h_max`` (or its default) is the upper
-        size; the lower size is ``h_max / 8`` and also becomes the initial
-        lattice spacing. Off by default (``None`` or ``False``): fixed mode
-        meshes at uniform ``h_max``. Pass ``True`` to turn it on; it applies
+        size; the lower size is ``h_max / 8``. The initial lattice has the
+        spacing of the smallest size in the field. Off by default (``None``
+        or ``False``): fixed mode meshes at uniform ``h_max``. Pass ``True``
+        to turn it on; it applies
         only when no ``size_field``, ``user_contribs`` or ``medial_method``
         is given. ``True`` with a user ``size_field`` is ignored with a
         ``UserWarning``. If the estimated grid or lattice is too large
@@ -1100,7 +1438,6 @@ def triangulate(
     # dependency cycle with the faithful-port modules at import time.
     from admesh._stages.domains import Domain as _PortDomain
     from admesh._stages.quality import mesh_quality
-    from admesh._stages.routine import triangulate as _routine_triangulate
 
     if not isinstance(domain, (_PortDomain, Domain)):
         domain = _load_domain_from_source(domain)
@@ -1178,6 +1515,9 @@ def triangulate(
     #      a uniform clamping size field so the bounds are not silently ignored.
     #   4. Neither — uniform sizing falls through (`fh=None`).
     medial_fn = None
+    if h_max is None and h_min is not None:
+        h0 = max(h0, float(h_min))
+    _h_top = float(h0)  # h_max or its default; ``h0`` can be lowered below
     if medial_method is not None:
         _m_hmax = float(h0)
         _m_hmin = float(h_min) if h_min is not None else _m_hmax / 100.0
@@ -1235,12 +1575,8 @@ def triangulate(
             # Create a clamping size field directly to avoid warning noise.
             def _clamped_uniform(pts):
                 pts_arr = np.asarray(pts, dtype=np.float64)
-                n = pts_arr.shape[0]
-                # Return uniform field, already clamped to [h_min, h_max]
-                result = np.full(n, h_max if h_max is not None else h_min or 1.0, dtype=np.float64)
-                if h_min is not None and h_max is not None:
-                    result[:] = h_max  # Use h_max as the target (conservative for refinement)
-                return result
+                # h_max (or its default) is the target; h_min is only a bound.
+                return np.full(pts_arr.shape[0], _h_top, dtype=np.float64)
             user_phase2 = (_clamped_uniform,)
 
         if medial_fn is not None:
@@ -1269,6 +1605,14 @@ def triangulate(
         )
     else:
         fh = size_field  # may still be None — uniform sizing
+
+    _user_sized = size_field is not None or bool(user_contribs)
+    if _user_sized:
+        fh = _finite_sizes(
+            fh, _h_top,
+            getattr(size_field, "__qualname__", repr(size_field))
+            if size_field is not None else "user_contribs",
+        )
 
     if channel_refine is True and size_field is not None:
         warnings.warn(
@@ -1324,12 +1668,53 @@ def triangulate(
             hmin=_hmin_c, hmax=_hmax_c,
         )
         fh = limit_gradient(_h, tuple(port_domain.bbox), g=0.2)
-        h0 = _hmin_c
+
+    if _user_sized or (_cr and not _cr_defer):
+        # The solver seeds a lattice of spacing ``h0`` and thins it by the size
+        # field, so ``h0`` must not exceed the smallest size, or the mesh comes
+        # out coarser than asked for everywhere.
+        _known = [
+            np.asarray(r, dtype=np.float64).reshape(-1, 2)
+            for r in (
+                getattr(domain, "pts", None),
+                getattr(domain, "boundary_polygon", None),
+                *(getattr(domain, "holes", None) or ()),
+            )
+            if r is not None and np.size(r)
+        ]
+        _asked, _used = _smallest_size(
+            fh, _sdf_of(domain), port_domain.bbox, _known,
+            len(pfix) + sum(len(r) for r in _known), h0, h_min,
+        )
+        if _asked < h0:
+            if _used > _asked:
+                warnings.warn(
+                    f"triangulate: the size field asks for sizes down to "
+                    f"{_asked:.3g}, which needs too much memory on this domain; "
+                    f"using {_used:.3g} as the smallest size. Pass h_min to "
+                    "choose it.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            h0 = _used
+            fh = _at_least(fh, h0)
+            # The choice of a local origin above knew only ``h_max``.
+            if _origin is None:
+                _origin = _local_origin(port_domain.bbox, h0)
+                if _origin is not None:
+                    fh = _translated(fh, _origin)
+                    domain = _translate_domain(domain, _origin)
+                    port_domain = _translate_domain(port_domain, _origin)  # type: ignore[assignment]
+                    pfix = pfix - _origin if pfix.size else pfix
+                    if initial_points is not None:
+                        opts["initial_points"] = opts["initial_points"] - _origin
+                    if on_iter is not None:
+                        opts["on_iter"] = _translated_on_iter(on_iter, _origin)
 
     if background == "octree":
         from admesh.octree import octree_size_field
         _bbox = port_domain.bbox
-        _hmax_o = float(h_max) if h_max is not None else h0
+        _hmax_o = _h_top
         _hmin_o = float(h_min) if h_min is not None else _hmax_o / 100.0
         _base = fh if fh is not None else (
             lambda pts: np.full(len(np.atleast_2d(pts)), _hmax_o, dtype=float))
@@ -1452,7 +1837,7 @@ def triangulate(
                 fixed_points=pfix,
             )
 
-    p, t = _routine_triangulate(port_domain, h0=h0, fh=fh, **opts)
+    p, t = _solve(port_domain, h0, fh, opts)
     nodes = np.asarray(p, dtype=np.float64)
     elements = np.asarray(t, dtype=np.int64)
 
@@ -1488,18 +1873,23 @@ def triangulate(
 
     # Derive boundary segments. If the caller pre-declared bc_segments
     # on the Domain, pass them through verbatim — they're the user's
-    # contract about the output. Otherwise default-label every closed
-    # boundary ring as MAINLAND.
-    if api_domain and api_domain.bc_segments:
+    # contract about the output. Otherwise label the outer coast of each part
+    # 0 and every island 1. The segments Domain.from_mesh(old_mesh)
+    # recovers hold node ids of the old mesh and are never passed through.
+    boundaries: tuple[BoundarySegment, ...] = ()
+    if (
+        api_domain
+        and api_domain.bc_segments
+        and not isinstance(api_domain.bc_segments, _SourceMeshSegments)
+    ):
         # Validate that all node_ids in bc_segments are valid for the new mesh.
-        # When a Domain comes from Domain.from_mesh(old_mesh), bc_segments may
-        # reference node ids from the old mesh, which are invalid for the new
-        # triangulation (e.g., old mesh had 9933 boundary nodes, new has 103).
         max_node_id = -1
         valid = True
         for seg in api_domain.bc_segments:
             if seg.node_ids.size > 0:
                 seg_max = int(np.max(seg.node_ids))
+                if seg.back_nodes is not None:
+                    seg_max = max(seg_max, int(np.max(seg.back_nodes)))
                 max_node_id = max(max_node_id, seg_max)
                 if seg_max >= len(nodes):
                     valid = False
@@ -1516,9 +1906,8 @@ def triangulate(
                     UserWarning,
                     stacklevel=2
                 )
-            boundaries = _derive_boundary_segments(elements, nodes)
-    else:
-        boundaries = _derive_boundary_segments(elements, nodes)
+    if not boundaries:
+        boundaries = _coast_and_islands(_derive_boundary_segments(elements, nodes), nodes)
 
     return Mesh(
         nodes=nodes if _origin is None else nodes + _origin,

@@ -53,6 +53,10 @@ assert src.equals(roundtripped)
 connectivity + boundary segments. The `Fort14ParseError` exception carries
 `line_no / expected / actual` for any malformed input.
 
+Weirs, pipes and periodic boundaries keep their data: `BoundarySegment` has
+`back_nodes` (the 0-based node across), `heights` and `coeffs` (one row per
+node). They are `None` for every other boundary.
+
 ## Build a `Domain` from an existing mesh
 
 When you have a mesh and want to re-triangulate it with new size-field
@@ -65,9 +69,11 @@ domain = admesh.Domain.from_mesh(src)
 fresh = admesh.triangulate(domain, h_min=10.0, h_max=200.0)
 ```
 
-`Domain.from_mesh` extracts the outer boundary ring (largest signed area)
-and any interior holes (smaller rings), then builds a Shapely-backed SDF
-plus a bathymetry interpolant from the source mesh's depth values.
+`Domain.from_mesh` extracts the outer boundary ring of every separate part
+of the mesh and any interior holes, then builds a Shapely-backed SDF
+plus a bathymetry interpolant from the source mesh's depth values. The
+boundary segments of the new mesh are derived from the new mesh, not
+copied from the source.
 
 ## Custom size-field contribution
 
@@ -147,16 +153,18 @@ on PyPI, so install QuADMESH from its repository
 ## Valence balancing (issue #27)
 
 After triangulation, you may want to balance the number of triangles
-meeting at each node (the *valence*). The default heuristic targets 6
-interior-node valence and 4 boundary-node valence.
+meeting at each node (the *valence*). The default targets valence 6 at
+interior nodes. Boundary nodes have no target.
 
 ```python
-result = admesh.balance_valence_triangles(mesh, max_passes=3)
-print(f"Flipped {result.n_flips} edges across {result.n_passes} passes")
-print(f"Valence after: mean={result.stats.mean_valence:.2f}")
+config = admesh.BalanceConfig(max_iterations=3)
+result = admesh.balance_valence_triangles(mesh, config)
+balanced = result.mesh
+print(f"Flipped {result.edges_flipped} edges in {result.iterations} passes")
+print(f"Interior valence after: mean={result.stats_after.mean_val:.2f}")
 ```
 
-See [`BalanceConfig`](api/valence.md) for tuning the targets.
+See [`BalanceConfig`](api/valence.md) for tuning the target.
 
 ## Visualization
 
