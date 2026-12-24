@@ -58,7 +58,7 @@ def test_random_triangles_agree_with_the_law_of_cosines() -> None:
 
 
 @pytest.mark.parametrize(
-    "scale, shift", [(1e-9, 0.0), (1e9, 0.0), (100.0, 4_000_000.0)], ids=["tiny", "huge", "UTM"]
+    "scale, shift", [(1e-200, 0.0), (1e200, 0.0), (100.0, 4_000_000.0)], ids=["tiny", "huge", "UTM"]
 )
 def test_size_and_place_do_not_matter(scale: float, shift: float) -> None:
     want = quality_measures(STRIP, STRIP_TRIANGLES)
@@ -69,9 +69,10 @@ def test_size_and_place_do_not_matter(scale: float, shift: float) -> None:
 
 @pytest.mark.parametrize(
     "third",
-    [(2.0, 0.0), (0.0, 0.0), (0.5, 1e-7), (math.nan, 1.0), (math.inf, 1.0)],
-    ids=["on a line", "same point", "almost on a line", "NaN", "infinite"],
+    [(2.0, 0.0), (0.0, 0.0), (0.5, 4e-7), (1.0, 9e-7), (math.nan, 1.0), (math.inf, 1.0)],
+    ids=["on a line", "same point", "almost on a line", "almost the same point", "NaN", "infinite"],
 )
+@pytest.mark.filterwarnings("error")
 def test_a_broken_triangle_has_zero_in_both(third: tuple[float, float]) -> None:
     got = quality_measures([*CORNER, third], [(0, 1, 2), (0, 1, 3)])
     assert got.broken.tolist() == [False, True]
@@ -80,7 +81,7 @@ def test_a_broken_triangle_has_zero_in_both(third: tuple[float, float]) -> None:
 
 
 def test_a_flat_triangle_is_not_broken() -> None:
-    got = quality_measures([(0, 0), (1, 0), (0.5, 1e-4)], [(0, 1, 2)])
+    got = quality_measures([(0, 0), (1, 0), (0.5, 1e-6)], [(0, 1, 2)])
     assert not got.broken[0] and 0 < got.skew[0] < 0.001 and 0 < got.scaled_jacobian[0] < 0.001
 
 
@@ -122,6 +123,8 @@ def test_a_mesh_without_triangles_has_no_numbers(elements) -> None:
     [
         ([(0, 0, 0)] * 3, [(0, 1, 2)], "nodes must have shape"),
         (CORNER, [(0, 1, 2, 2)], "elements must have shape"),
+        (CORNER, [(0, 1, 1.5)], "integers"),
+        (CORNER, [(0, 1, math.nan)], "integers"),
         (CORNER, [(1, 2, 3)], "nodes from 0 to 2"),
         (CORNER, [(-1, 0, 1)], "nodes from 0 to 2"),
     ],
@@ -129,6 +132,17 @@ def test_a_mesh_without_triangles_has_no_numbers(elements) -> None:
 def test_wrong_arguments_are_named(nodes, elements, text: str) -> None:
     with pytest.raises(ValueError, match=text):
         quality_measures(nodes, elements)
+
+
+def test_the_share_counts_values_below_three_tenths() -> None:
+    def with_angle(degrees: float) -> list[tuple[float, float]]:
+        t = math.radians(degrees)
+        return [(0.0, 0.0), (1.0, 0.0), (math.cos(t), math.sin(t))]
+
+    # Skew quality 0.3 is a smallest angle of 18 degrees, scaled Jacobian 0.3 one of 15.06 degrees.
+    for degrees, below in ((14.9, (100.0, 100.0)), (15.2, (100.0, 0.0)), (17.9, (100.0, 0.0)), (18.1, (0.0, 0.0))):
+        numbers = quality_measures(with_angle(degrees), [(0, 1, 2)]).summary()
+        assert tuple(numbers[name]["percent below 0.3"] for name in ("skew quality", "scaled Jacobian")) == below
 
 
 def test_a_real_mesh() -> None:
@@ -143,6 +157,6 @@ def test_a_real_mesh() -> None:
 def test_the_measure_of_admesh_is_printed_with_its_name() -> None:
     mesh = admesh.triangulate(admesh.Domain.from_polygon([(0, 0), (1, 0), (1, 1), (0, 1)]), h_max=0.5, quality_gate=None)
     (line,) = [text for text in str(mesh).splitlines() if "quality:" in text]
-    assert line.endswith("(radius ratio)")
+    assert line.endswith("(2 x inradius / circumradius)")
     _, _, q = admesh.mesh_quality(CORNER, [(0, 1, 2)])
     assert q[0] == pytest.approx(2 * math.sqrt(2) - 2)  # 2 x inradius / circumradius of a right isosceles triangle

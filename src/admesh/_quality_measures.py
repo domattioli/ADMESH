@@ -79,13 +79,18 @@ def quality_measures(nodes: np.ndarray, elements: np.ndarray) -> QualityMeasures
     - scaled Jacobian: ``2 / sqrt(3)`` times the smallest sine of a corner, as in the
       Verdict library, which VTK and ParaView use.
 
+    For a triangle both follow from its smallest angle alone, so they rank triangles
+    in the same order on different scales: 0.3 is 18 degrees in the first and 15.1
+    degrees in the second.
+
     Neither is :func:`admesh.mesh_quality`, the measure in ``Mesh.quality`` and in
     ``quality_gate``. Compare meshes by numbers of the same name only.
 
     A triangle is broken, and has 0 in both, if three nodes lie on a line, if two
-    are the same point, if a coordinate is not finite, or if it turns against most
-    of the others and so lies folded over them. A mesh that is clockwise throughout
-    is not broken.
+    are the same point, if a coordinate is not finite, or if it turns the other way
+    than most triangles. Such a triangle lies folded over the others, or the file
+    only lists its nodes in the other order. A mesh that is clockwise throughout is
+    not broken.
 
     Parameters
     ----------
@@ -102,8 +107,8 @@ def quality_measures(nodes: np.ndarray, elements: np.ndarray) -> QualityMeasures
     Raises
     ------
     ValueError
-        If the arrays do not have these shapes, or if a triangle names a node
-        that does not exist.
+        If the arrays do not have these shapes, if the ids are not integers, or
+        if a triangle names a node that does not exist.
 
     Examples
     --------
@@ -114,13 +119,15 @@ def quality_measures(nodes: np.ndarray, elements: np.ndarray) -> QualityMeasures
     scaled Jacobian: minimum 0.816, median 0.816, mean 0.816, below 0.3: 0.0 %
     """
     points = np.asarray(nodes, dtype=np.float64)
-    ids = np.asarray(elements, dtype=np.int64)
+    ids = np.asarray(elements)
     if ids.size == 0:
-        ids = ids.reshape(0, 3)
+        ids = np.empty((0, 3), dtype=np.int64)
     if points.ndim != 2 or points.shape[1] != 2:
         raise ValueError(f"quality_measures: nodes must have shape (N, 2), got {points.shape}")
     if ids.ndim != 2 or ids.shape[1] != 3:
         raise ValueError(f"quality_measures: elements must have shape (M, 3), got {ids.shape}")
+    if ids.dtype.kind not in "iu":
+        raise ValueError(f"quality_measures: elements must be integers, got {ids.dtype}")
     if ids.size and not 0 <= ids.min() <= ids.max() < len(points):
         raise ValueError(f"quality_measures: elements must name nodes from 0 to {len(points) - 1}")
 

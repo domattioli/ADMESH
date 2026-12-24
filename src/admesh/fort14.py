@@ -293,8 +293,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
         ends_after_elements = cursor.at_end()
         if not ends_after_elements:
             n_open_segs_line = cursor.next_line("'NOPE' open-segment count")
-            if renumbered and re.match(r"\s*[+-]?\d+\s+3(\s+\d+){3}", n_open_segs_line):
-                # With element ids such as 0, a count of zero would hide the rest of the elements.
+            if re.match(r"\s*[+-]?\d+(\.0*)?\s+3(\.0*)?(\s+\d+(\.0*)?){3}(\s|$)", n_open_segs_line):
+                # One more element. With the id 0, a count of zero would hide the rest of them.
                 raise cursor.fail(f"'NOPE' open-segment count after {n_elements} elements", n_open_segs_line)
             n_open_segs = _parse_count(n_open_segs_line.split()[0], cursor, "integer NOPE")
             if n_open_segs or not cursor.at_end():

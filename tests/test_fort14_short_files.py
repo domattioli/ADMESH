@@ -152,9 +152,21 @@ def test_any_integers_are_element_ids(ids: tuple[int, int]) -> None:
     assert ("occur more than once" in message) == (ids[0] == ids[1])
 
 
+def test_ids_that_come_back_later_are_named_and_the_caller_gets_the_warning(tmp_path: Path) -> None:
+    text = "\n".join(["grid", "3 5", *HEAD[2:6], "5 2 0 5", "1 3 1 2 3", "2 3 1 3 4", "1 3 2 5 3", "0", "0", "0", "0"])
+    assert "occur more than once" in read(text)[1][0]
+    (tmp_path / "ids.14").write_text(text)
+    with pytest.warns(UserWarning, match="element ids are not 1 to 3") as caught:
+        load_domain_from_fort14(tmp_path / "ids.14")
+    assert [w.filename for w in caught if "element ids" in str(w.message)] == [__file__]
+
+
 @pytest.mark.parametrize("rest", [[], ["0", "0", "1", "5", "5 0", "1", "2", "3", "4", "1"]])
-def test_an_element_behind_the_last_one_is_not_a_count_of_open_boundaries(rest: list[str]) -> None:
-    rows = ["0 3 1 2 3", "0 3 1 3 4", *rest]
+@pytest.mark.parametrize(
+    "ids", [("0 3 1 2 3", "0 3 1 3 4"), ("1 3 1 2 3", "+0 3 1 3 4 7"), ("0.0 3 1 2 3", "0.0 3. 1.0 3.0 4.0")]
+)
+def test_an_element_behind_the_last_one_is_not_a_count_of_open_boundaries(ids: tuple[str, str], rest: list[str]) -> None:
+    rows = [*ids, *rest]
     with pytest.raises(Fort14ParseError, match="after 1 elements") as caught:
         read("\n".join(["grid", "1 4", *HEAD[2:6], *rows]) + "\n")
     assert caught.value.line_no == 8
