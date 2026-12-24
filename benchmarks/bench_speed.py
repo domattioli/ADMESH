@@ -18,6 +18,8 @@ numba : the additive Numba kernel in ``admesh._accel.distmesh_force``, when it
 Each (domain, path) pair runs in a fresh subprocess with one untimed warm-up.
 Domains: WNAT, ENPAC (the contract), and TINY (a unit square, used by the tests).
 Set ``ADMESH_BENCH_UNAVAILABLE=cpp,numba`` to make a path report ``unavailable``.
+Set ``ADMESH_ACCEL=0`` to time the port's solver loop instead of the default one.
+``--shares`` always takes its substeps from the port's loop.
 """
 from __future__ import annotations
 
@@ -135,7 +137,8 @@ def _instrument(path: str, step_fn):
     undo = []
 
     def patch(obj, name, new):
-        undo.append((obj, name, getattr(obj, name)))
+        # None: the C++ hook has no name to restore when the extension is not built
+        undo.append((obj, name, getattr(obj, name, None)))
         setattr(obj, name, new)
 
     patch(dm, "_delaunay", tm.wrap("delaunay", dm._delaunay))
@@ -155,6 +158,8 @@ def _instrument(path: str, step_fn):
         return orig_dm2d(*a, **k)
 
     patch(routine, "distmesh2d", dm2d)
+    accel = os.environ.get("ADMESH_ACCEL")
+    os.environ["ADMESH_ACCEL"] = "0"  # the substeps above are those of the port's loop
     # sdf_grid and solve_iter: patch every module that bound the name
     for mod_name, attr, key in (("eval_sdf_grid", "eval_sdf_grid", "sdf_grid"),
                                 ("solve_iter", "solve_iter", "solve_iter")):
@@ -175,6 +180,10 @@ def _instrument(path: str, step_fn):
     def restore():
         for obj, name, val in reversed(undo):
             setattr(obj, name, val)
+        if accel is None:
+            del os.environ["ADMESH_ACCEL"]
+        else:
+            os.environ["ADMESH_ACCEL"] = accel
     return tm, restore
 
 
