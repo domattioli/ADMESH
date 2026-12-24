@@ -65,9 +65,11 @@ domain = admesh.Domain.from_mesh(src)
 fresh = admesh.triangulate(domain, h_min=10.0, h_max=200.0)
 ```
 
-`Domain.from_mesh` extracts the outer boundary ring (largest signed area)
-and any interior holes (smaller rings), then builds a Shapely-backed SDF
-plus a bathymetry interpolant from the source mesh's depth values.
+`Domain.from_mesh` extracts the outer boundary ring of every separate part
+of the mesh and any interior holes, then builds a Shapely-backed SDF
+plus a bathymetry interpolant from the source mesh's depth values. The
+boundary segments of the new mesh are derived from the new mesh, not
+copied from the source.
 
 ## Custom size-field contribution
 

@@ -27,6 +27,8 @@ from admesh.boundary_types import BoundaryType
 if TYPE_CHECKING:
     from typing import TextIO
 
+    from shapely.geometry import MultiPolygon, Polygon
+
 __all__ = [
     "BoundarySegment",
     "Mesh",
@@ -298,8 +300,10 @@ class Domain:
     def from_mesh(cls, mesh: "Mesh") -> "Domain":
         """Recover a multiply-connected domain from a mesh.
 
-        Extracts the boundary rings from the mesh, identifies the outer ring
-        (by signed area), and constructs a Domain suitable for re-triangulation.
+        Extracts the boundary rings from the mesh, tells the outer ring of each
+        part from the holes by turning direction, and constructs a Domain
+        suitable for re-triangulation. The mesh may consist of several separate
+        parts and its elements may turn either way; it is not modified.
 
         Parameters
         ----------
@@ -311,10 +315,19 @@ class Domain:
         Domain
             Domain with SDF derived from mesh boundary and interior bathymetry
             (if available), and bc_segments recovered from the mesh boundary.
+            Those segments hold node ids of ``mesh``, so :func:`triangulate`
+            does not copy them to its output; it derives the boundary of the
+            new mesh instead.
         """
+        from admesh.loaders import _counterclockwise
+
+        # The ring walk follows the element direction. With every element
+        # counterclockwise no ring is lost, outer rings run counterclockwise
+        # and holes clockwise.
+        mesh = _counterclockwise(mesh)
 
         # Extract boundary segments (rings) from the mesh
-        bc_segments = _derive_boundary_segments(mesh.elements, mesh.nodes)
+        bc_segments = _SourceMeshSegments(_derive_boundary_segments(mesh.elements, mesh.nodes))
         if not bc_segments:
             raise ValueError("Mesh has no boundary (is it fully 2D connected?)")
 
@@ -332,18 +345,13 @@ class Domain:
         #     walk in _derive_boundary_segments which now produces closed rings even for
         #     real-world ADCIRC meshes with pinch-point boundary nodes.
 
-        outer_ring_nodes = bc_segments[0].node_ids
-        outer_ring_pts = mesh.nodes[outer_ring_nodes]
-        hole_rings_pts = [mesh.nodes[seg.node_ids] for seg in bc_segments[1:]]
-
         # Exact signed distance with vectorized shapely 2 (contains_xy +
         # distance to the ring boundary). Replaced a per-point in_polygon
         # test plus a KD-tree over a diag/500 resample of the rings, which
         # was ~9x slower and off by up to ~diag/1000 near the coast.
         import shapely
-        from shapely.geometry import Polygon as _Polygon
 
-        _poly = _Polygon(outer_ring_pts, [np.asarray(h) for h in hole_rings_pts])
+        _poly = _polygon_from_rings([mesh.nodes[seg.node_ids] for seg in bc_segments])
         shapely.prepare(_poly)
         _bnd = _poly.boundary
         shapely.prepare(_bnd)
@@ -365,6 +373,50 @@ class Domain:
             bathy_interp = None
 
         return cls(sdf=sdf, bbox=bbox, bc_segments=bc_segments, bathymetry=bathy_interp)
+
+
+class _SourceMeshSegments(tuple[BoundarySegment, ...]):
+    """Boundary segments whose node ids belong to the mesh a domain came from.
+
+    They describe the source mesh. :func:`triangulate` must not hand them on:
+    in the new mesh the same ids name unrelated nodes.
+    """
+
+    __slots__ = ()
+
+
+def _polygon_from_rings(rings: "list[np.ndarray]") -> "Polygon | MultiPolygon":
+    """Polygon of a mesh from its boundary rings, sorted by area, largest first.
+
+    Counterclockwise rings bound a part and clockwise rings bound a hole. Each
+    hole goes to the smallest part around it, so that a part may lie inside a
+    hole of another part.
+    """
+    import shapely
+    from shapely.geometry import MultiPolygon, Polygon
+
+    def signed_area(ring: np.ndarray) -> float:
+        x, y = (ring - ring[0]).T
+        return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+
+    areas = [signed_area(ring) for ring in rings]
+    parts = [k for k, area in enumerate(areas) if area > 0.0]
+    if len(parts) < 2:
+        return Polygon(rings[0], rings[1:])
+
+    outlines = {k: Polygon(rings[k]) for k in parts}
+    holes: dict[int, list[np.ndarray]] = {k: [] for k in parts}
+    for k, area in enumerate(areas):
+        if k in holes:
+            continue
+        # A part inside this hole can cover the sample point too, but it is
+        # smaller than the hole.
+        sample = Polygon(rings[k]).representative_point()
+        around = [
+            j for j in parts if areas[j] > -area and shapely.contains(outlines[j], sample)
+        ]
+        holes[around[-1] if around else parts[0]].append(rings[k])
+    return MultiPolygon([Polygon(rings[k], holes[k]) for k in parts])
 
 
 # ---------------------------------------------------------------------------
@@ -1489,12 +1541,14 @@ def triangulate(
     # Derive boundary segments. If the caller pre-declared bc_segments
     # on the Domain, pass them through verbatim — they're the user's
     # contract about the output. Otherwise default-label every closed
-    # boundary ring as MAINLAND.
-    if api_domain and api_domain.bc_segments:
+    # boundary ring as MAINLAND. The segments Domain.from_mesh(old_mesh)
+    # recovers hold node ids of the old mesh and are never passed through.
+    if (
+        api_domain
+        and api_domain.bc_segments
+        and not isinstance(api_domain.bc_segments, _SourceMeshSegments)
+    ):
         # Validate that all node_ids in bc_segments are valid for the new mesh.
-        # When a Domain comes from Domain.from_mesh(old_mesh), bc_segments may
-        # reference node ids from the old mesh, which are invalid for the new
-        # triangulation (e.g., old mesh had 9933 boundary nodes, new has 103).
         max_node_id = -1
         valid = True
         for seg in api_domain.bc_segments:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -73,6 +74,64 @@ def test_every_part_is_inside_the_domain(cells) -> None:
     assert (Domain.from_mesh(mesh).sdf(_centroids(mesh)) < 0).all()
 
 
+def _turned(mesh: Mesh, which: slice) -> Mesh:
+    """Copy of ``mesh`` with the selected elements turning the other way."""
+    elements = mesh.elements.copy()
+    elements[which] = elements[which][:, ::-1]
+    return dataclasses.replace(mesh, elements=elements)
+
+
+@pytest.mark.parametrize(
+    "which", [slice(None), slice(None, None, 3)], ids=["all-clockwise", "mixed-winding"]
+)
+def test_winding_of_the_source_does_not_matter(which) -> None:
+    # A 3 x 3 block with a hole, a part inside that hole, and a part to the right.
+    counterclockwise = _grid_mesh([*RING_OF_CELLS, (1.25, 1.25, 0.5), (9.0, 0.0, 1.0)])
+    mesh = _turned(counterclockwise, which)
+    before = mesh.elements.copy()
+
+    domain = Domain.from_mesh(mesh)
+
+    probe = np.random.default_rng(0).uniform([-1.0, -1.0], [11.0, 4.0], (2000, 2))
+    np.testing.assert_array_equal(
+        domain.sdf(probe), Domain.from_mesh(counterclockwise).sdf(probe)
+    )
+    assert (domain.sdf(_centroids(mesh)) < 0).all()
+    assert domain.sdf(np.array([[1.1, 1.1]]))[0] > 0  # hole, beside the inner part
+    np.testing.assert_array_equal(mesh.elements, before)
+
+
+def test_two_parts_that_touch_at_one_node_are_both_inside() -> None:
+    mesh = _grid_mesh([(0.0, 0.0, 1.0), (1.0, 1.0, 1.0)])
+    # The walk starts at the lowest node id, so the shared node is reached
+    # mid-ring in one numbering and is the start of both rings in the other.
+    for order in (np.arange(7), np.array([2, 1, 0, 3, 4, 5, 6])):
+        renumbered = dataclasses.replace(
+            mesh, nodes=mesh.nodes[order], elements=np.argsort(order)[mesh.elements]
+        )
+        sdf = Domain.from_mesh(renumbered).sdf
+
+        assert (sdf(_centroids(renumbered)) < 0).all()
+        assert (sdf(np.array([[1.5, 0.5], [0.5, 1.5]])) > 0).all()
+
+
+def test_hole_that_touches_the_outer_ring_at_one_node_stays_a_hole() -> None:
+    # Unit cells of a 3 x 3 block, without the centre cell, whose corner node
+    # (1, 1) is moved onto the outer ring at (0, 1).
+    block = _grid_mesh([*RING_OF_CELLS, (9.0, 0.0, 1.0)])
+    corner, wall = (
+        int(np.flatnonzero((block.nodes == p).all(axis=1))[0]) for p in ([1.0, 1.0], [0.0, 1.0])
+    )
+    elements = np.where(block.elements == corner, wall, block.elements)
+    collapsed = (np.diff(np.sort(elements, axis=1), axis=1) == 0).any(axis=1)
+    mesh = dataclasses.replace(block, elements=elements[~collapsed])
+
+    domain = Domain.from_mesh(mesh)
+
+    assert (domain.sdf(_centroids(mesh)) < 0).all()
+    assert (domain.sdf(np.array([[1.5, 1.5], [6.0, 0.5]])) > 0).all()
+
+
 def test_holes_and_gaps_stay_outside() -> None:
     mesh = _grid_mesh([(0.0, 0.0, 4.0)] + [(x + 9.0, y, s) for x, y, s in RING_OF_CELLS])
 
@@ -112,7 +171,7 @@ def test_segments_declared_by_the_caller_are_passed_through() -> None:
     segment = BoundarySegment(np.array([0, 1], dtype=np.int64), BoundaryType.OPEN, True)
     corners = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
     source = Domain.from_mesh(_grid_mesh([(0.0, 0.0, 1.0)]))
-    domain = Domain(sdf=source.sdf, bbox=source.bbox, pfix=corners, bc_segments=(segment,))
+    domain = dataclasses.replace(source, pfix=corners, bc_segments=(segment,))
 
     out = admesh.triangulate(domain, h_max=0.2)
 
