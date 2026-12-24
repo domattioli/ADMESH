@@ -568,8 +568,9 @@ def _derive_boundary_segments(
             ring = [start]
             prev, cur = start, first_step
             used_edges.add((start, first_step))
-            guard = len(next_nodes) + 2
-            while cur != start and guard > 0:
+            # Every step uses up one boundary edge, so the walk ends. A ring can
+            # have more edges than nodes: it may pass a pinch node repeatedly.
+            while cur != start:
                 ring.append(cur)
                 candidates = [
                     v for v in next_nodes.get(cur, [])
@@ -580,7 +581,6 @@ def _derive_boundary_segments(
                     break
                 used_edges.add((cur, nxt))
                 prev, cur = cur, nxt
-                guard -= 1
             if cur == start and len(ring) >= 3:
                 rings.append(ring)
                 visited.update(ring)
