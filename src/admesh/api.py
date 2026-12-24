@@ -958,13 +958,11 @@ def _solve(port_domain, h0: float, fh: Callable | None, opts: dict) -> tuple:
 
     from admesh._accel.distmesh2d import distmesh2d
 
-    # Pinned points as in the port: seeds along the outline, then fixed points.
-    pinned = [port_domain.fixed_points]
-    if port_domain.boundary_polygon is not None:
-        pinned.insert(0, routine._seed_boundary_1d(port_domain.boundary_polygon, fh, h0))
-    pinned = [a for a in pinned if a.size]
+    # The port also seeds along boundary_polygon. triangulate has done that before:
+    # the seeds are fixed points by now, or there are none.
+    pfix = port_domain.fixed_points
     return distmesh2d(
-        port_domain.fd, fh, h0, port_domain.bbox, np.vstack(pinned) if pinned else None, **opts
+        port_domain.fd, fh, h0, port_domain.bbox, pfix if pfix.size else None, **opts
     )
 
 
