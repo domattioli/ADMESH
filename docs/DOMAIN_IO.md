@@ -160,6 +160,8 @@ The loader extracts:
 - The bounding box, computed from node coordinates.
 - Corner vertices, marked as fixed points.
 
+A domain cannot hold weirs, pipes and periodic boundaries. The loader warns when the file has their data (paired nodes, heights, coefficients), because a mesh generated from the domain lacks it. `read_fort14` and `write_fort14` keep it.
+
 ## Registry Integration
 
 Registry access calls the Valence HTTP API. No extra package is needed.

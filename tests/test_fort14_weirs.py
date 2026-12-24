@@ -174,7 +174,7 @@ def test_incomplete_rows_are_read_without_weir_data_and_reported(bad_row) -> Non
         mesh = admesh.read_fort14(io.StringIO(source))
 
     (warning,) = caught
-    # Title, counts, 8 nodes, 4 elements, 2 open lines, NBOU, NVEL, header, good row, bad row.
+    # 14 lines of nodes and elements, 2 for the open block, NBOU, NVEL, header, good row, bad row.
     assert "IBTYPE 24" in str(warning.message)
     assert "1 row" in str(warning.message)
     assert "line 21" in str(warning.message)
@@ -185,13 +185,24 @@ def test_incomplete_rows_are_read_without_weir_data_and_reported(bad_row) -> Non
     assert intact.heights.tolist() == [2.5, 2.75]
 
 
-def test_weir_code_without_weir_data_is_written_as_node_ids_only() -> None:
+@pytest.mark.parametrize("code", ROWS)
+def test_code_without_its_data_is_written_as_node_ids_only(code) -> None:
     plain = _read(_fort14((20, ["2", "3"])))
-    segment = BoundarySegment(np.array([1, 2], dtype=np.int64), 24, False)
+    segment = BoundarySegment(np.array([1, 2], dtype=np.int64), code, False)
+    mesh = dataclasses.replace(plain, boundaries=(segment,))
 
-    text = _written(dataclasses.replace(plain, boundaries=(segment,)))
+    text = _written(mesh)
 
-    assert text.splitlines()[-5:] == ["1", "2", "2 24", "2", "3"]
+    assert text.splitlines()[-5:] == ["1", "2", f"2 {code}", "2", "3"]
+    # Such a file lacks columns that ADCIRC expects, so reading it is not silent.
+    with pytest.warns(UserWarning, match=rf"2 rows .*IBTYPE {code}\).* line 20"):
+        assert mesh.equals(admesh.read_fort14(io.StringIO(text)))
+
+
+def test_numbers_behind_other_boundary_types_stay_comments() -> None:
+    mesh = _read(_fort14((20, ["4 1.0 2.0", "1"]), (0, ["2 5 1.0 1.0 1.0", "3"])))
+
+    assert mesh.equals(_read(_fort14((20, ["4", "1"]), (0, ["2", "3"]))))
 
 
 # ---------------------------------------------------------------------------

@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import BoundarySegment, Mesh
+from admesh.api import BoundarySegment, Mesh, _warn_land_data_lost
 from admesh.boundary_types import BoundaryType
 from admesh.fort14 import _open_text
 
@@ -447,9 +447,16 @@ def write_msh(
     ------
     ValueError
         If ``precision < 1``.
+
+    Warns
+    -----
+    UserWarning
+        If the mesh has weir, pipe or periodic boundary data. A ``.msh`` file
+        keeps the boundary code and the node ids of such a segment only.
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")
+    _warn_land_data_lost(mesh, "write_msh", "The .msh file")
 
     bathy = (
         mesh.bathymetry

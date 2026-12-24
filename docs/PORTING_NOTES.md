@@ -113,6 +113,23 @@ Pythonic API + ADCIRC fort.14 I/O surface in `admesh/api.py`, `admesh/fort14.py`
 
 **Behavior diff**: `Mesh.bathymetry` of all-zeros round-trips as `None`. Real bathymetry round-trips bit-for-bit within writer's `precision=` (default 6 decimal places).
 
+### fort.14 I/O: weir, pipe and periodic boundaries
+
+**ADCIRC**: the land rows of some boundary types carry more than the node id. The order below is the order in which `src/mesh.F` reads them at ADCIRC commit [`452678ad`](https://github.com/adcirc/adcirc/blob/452678ad5fe5e7657b79e333820833a17b316328/src/mesh.F).
+
+| IBTYPE | Columns behind the node id | Lines in `mesh.F` | Counted in NVEL |
+|---|---|---|---|
+| 3, 13, 23 | crest height, supercritical coefficient | 456-466 | once |
+| 4, 24, 64 | paired node, crest height, subcritical coefficient, supercritical coefficient | 475-487 | twice, the paired node as well |
+| 5, 25 | the same four, then pipe height, pipe coefficient, pipe diameter | 506-517 | twice, the paired node as well |
+| 94 | paired node | 529-544 | once |
+
+A comment in `mesh.F` names the two coefficients of types 4, 24 and 64 in the other order. The read order counts. NVEL is summed in lines 233-279; NVELL is the number of rows. A wrong NVEL gives a warning in ADCIRC, not a stop.
+
+**Python**: `BoundarySegment.back_nodes` (0-based), `heights` and `coeffs` (one row per node, in file order). Numbers are written with `repr`, so they read back unchanged whatever the `precision=` of the coordinates.
+
+**Behavior diff**: ADCIRC stops at a row with missing columns. `read_fort14` keeps the node ids of such a segment, drops the rest and warns. `write_fort14` writes a segment that has one of these codes but no data with its node ids only.
+
 ### Two-phase size-field composition
 
 **Python**: `admesh.size_field.compose_size_field(builtins, user_contribs, combine, hmin, hmax)` composes `(N, 2) -> (N,)` callable. Phase 1 (built-ins) **always** uses `np.minimum.reduce` regardless of `combine`, Constitution Principle I. Phase 2 (user contributions) combined via caller's chosen reduction.

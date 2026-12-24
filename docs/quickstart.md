@@ -53,6 +53,10 @@ assert src.equals(roundtripped)
 connectivity + boundary segments. The `Fort14ParseError` exception carries
 `line_no / expected / actual` for any malformed input.
 
+Weirs, pipes and periodic boundaries keep their data: `BoundarySegment` has
+`back_nodes` (the 0-based node across), `heights` and `coeffs` (one row per
+node). They are `None` for every other boundary.
+
 ## Build a `Domain` from an existing mesh
 
 When you have a mesh and want to re-triangulate it with new size-field
