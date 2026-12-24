@@ -80,6 +80,11 @@ Pass a callable that maps `(N, 2)` points to `(N,)` desired edge lengths.
 Multiple contributions can be combined via `compose_size_field`.
 
 ```python
+import admesh
+import numpy as np
+
+domain = admesh.Domain.from_polygon([(0, 0), (6000, 0), (6000, 4000), (0, 4000)])
+
 def refine_near_inlet(points):
     """Tighten edges within 500 m of the inlet at x=1500."""
     return 50.0 + 0.2 * np.abs(points[:, 0] - 1500.0)
@@ -171,7 +176,7 @@ print(f"Flipped {result.edges_flipped} edges in {result.iterations} passes")
 print(f"Interior valence after: mean={result.stats_after.mean_val:.2f}")
 ```
 
-No flip lowers the smallest quality of the mesh. With
+No flip lowers the smallest quality of the mesh or adds a triangle with a quality below 0.3. With
 `BalanceConfig(relax=True)` the nodes around a flipped edge move as well, which
 allows more flips; boundary nodes stay in place. `triangulate(...,
 balance_valence=True)` does the same to a mesh as it is generated. Both work on

@@ -69,6 +69,14 @@ def test_unusable_fixed_points_and_box() -> None:
         Domain.from_polygon(OUTLINE, bbox=(4, 0, 0, 2))
 
 
+def test_points_on_one_line_and_no_fixed_points() -> None:
+    for line in ([(0, 0), (1, 0), (2, 0)], [(5e5, 4e6), (5e5 + 100, 4e6 + 100), (5e5 + 300, 4e6 + 300)]):
+        with pytest.raises(ValueError, match="the outline has all its points on one line"):
+            admesh.Domain.from_polygon(line)
+    thin = [(5e5, 4e6), (5.1e5, 4e6), (5.1e5, 4e6 + 1), (5e5, 4e6 + 1)]
+    assert admesh.Domain.from_polygon(thin, pfix=[]).pfix is None
+
+
 def test_the_old_helpers_stay_removed() -> None:
     assert not hasattr(admesh, "domain_from_polygon")
     assert not hasattr(admesh, "domain_from_sdf")

@@ -109,21 +109,84 @@ def test_an_explicit_gate_is_used_as_it_is() -> None:
 
 @pytest.mark.parametrize("config", [BalanceConfig(quality_gate=0.05), replace(RELAX, quality_gate=0.05)])
 def test_edges_of_an_interior_segment_stay(config: BalanceConfig) -> None:
-    """A line of nodes through the mesh, such as a barrier, must stay a line of edges."""
-    for seed in range(6):
+    """Each edge that flips by itself stays, with its nodes, as soon as a barrier names it."""
+    met = 0
+    for seed in range(12):
         mesh = random_mesh(seed)
-        plain = balance_valence_triangles(mesh, config).mesh
-        pairs, count = edges(mesh)
-        kept = set(map(tuple, edges(plain)[0].tolist()))
-        flipped = [e for e in pairs[count == 2].tolist() if tuple(e) not in kept]
-        assert flipped
-        line = flipped[0]  # an edge that flips, and a walk on from there
-        for _ in range(4):
-            near = pairs[(pairs == line[-1]).any(axis=1)].ravel().tolist()
-            line += [n for n in near if n not in line][:1]
-        segment = BoundarySegment(node_ids=np.array(line), bc_type=24, is_open=False)
-        after = balance_valence_triangles(replace(mesh, boundaries=(segment,)), config).mesh
-        assert {tuple(sorted(e)) for e in zip(line, line[1:])} <= set(map(tuple, edges(after)[0].tolist()))
+        was, now = (set(map(tuple, edges(m)[0].tolist())) for m in (mesh, balance_valence_triangles(mesh, config).mesh))
+        for line in sorted(e for e in was - now if not np.isin(e, rim(mesh)).any())[:3]:
+            segment = BoundarySegment(node_ids=np.array(line), bc_type=24, is_open=False)
+            kept = balance_valence_triangles(replace(mesh, boundaries=(segment,)), config).mesh
+            assert line in set(map(tuple, edges(kept)[0].tolist()))
+            np.testing.assert_array_equal(kept.nodes[list(line)], mesh.nodes[list(line)])
+            met += 1
+    assert met > 20
+
+
+def graded_mesh(seed: int) -> Mesh:
+    """Triangles that get longer from left to right, up to 6 times as long as high."""
+    rng = np.random.default_rng(seed)
+    x, y = np.meshgrid(np.arange(12.0), np.arange(9.0))
+    p = np.column_stack([x.ravel(), y.ravel()])
+    inner = (p[:, 0] > 0) & (p[:, 0] < 11) & (p[:, 1] > 0) & (p[:, 1] < 8)
+    p[inner] += rng.uniform(-0.35, 0.35, (int(inner.sum()), 2))
+    t = Delaunay(p).simplices.astype(np.int64)
+    p[:, 0] = np.sinh(0.4 * p[:, 0])
+    u, v = p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]
+    area = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+    t[area < 0] = t[area < 0][:, ::-1]
+    return Mesh(nodes=p, elements=t[np.abs(area) > 1e-9])
+
+
+@pytest.mark.parametrize("config", [BalanceConfig(), RELAX], ids=["flip", "flip and relax"])
+@pytest.mark.parametrize("make", [random_mesh, graded_mesh])
+def test_poor_triangles_do_not_become_more_or_worse(make, config: BalanceConfig) -> None:
+    """Neither the two triangles of a flip nor their neighbours, which ``relax`` changes too."""
+    flips = 0
+    for seed in range(20):
+        mesh = make(seed)
+        before = admesh.mesh_quality(mesh.nodes, mesh.elements)[2]
+        result = balance_valence_triangles(mesh, config)
+        after = result.mesh.quality
+        assert after.min() >= before.min() * (1 - 1e-8)
+        assert (after < 0.3 * (1 - 1e-8)).sum() <= (before < 0.3).sum()
+        flips += result.edges_flipped
+    assert flips > 100
+
+
+@pytest.mark.parametrize("config", [BalanceConfig(), RELAX], ids=["flip", "flip and relax"])
+def test_one_bad_triangle_does_not_allow_others(config: BalanceConfig) -> None:
+    mesh = admesh.read_fort14(BLOCK_O)
+    pairs, count = edges(mesh)
+    a, b = pairs[count == 1][0]
+    tri = next(t for t in mesh.elements.tolist() if a in t and b in t)
+    third = mesh.nodes[next(n for n in tri if n not in (a, b))]
+    middle = mesh.nodes[[a, b]].mean(axis=0)
+    a, b = next((u, v) for u, v in ((a, b), (b, a)) if tri[(tri.index(u) + 1) % 3] == v)
+    sliver = Mesh(nodes=np.vstack([mesh.nodes, middle + 1e-3 * (middle - third)]),
+                  elements=np.vstack([mesh.elements, [b, a, mesh.n_nodes]]))
+    before = admesh.mesh_quality(sliver.nodes, sliver.elements)[2]
+    assert (before < 0.3).sum() == 1
+
+    after = balance_valence_triangles(sliver, config).mesh.quality
+    assert (after < 0.3).sum() == 1
+
+
+def test_an_empty_mesh_comes_back() -> None:
+    mesh = Mesh(nodes=np.zeros((3, 2)), elements=np.empty((0, 3), dtype=np.int64))
+    result = balance_valence_triangles(mesh)
+    assert result.mesh.equals(mesh)
+    assert (result.converged, result.edges_flipped) == (True, 0)
+
+
+def test_nodes_on_the_far_side_of_a_weir_stay() -> None:
+    mesh = random_mesh(3)
+    moved = np.flatnonzero((balance_valence_triangles(mesh, RELAX).mesh.nodes != mesh.nodes).any(axis=1))
+    front, back = moved[:4], moved[4:8]
+    weir = BoundarySegment(node_ids=front, bc_type=24, is_open=False, back_nodes=back,
+                           heights=np.ones(4), coeffs=np.ones((4, 2)))
+    after = balance_valence_triangles(replace(mesh, boundaries=(weir,)), RELAX).mesh
+    np.testing.assert_array_equal(after.nodes[moved[:8]], mesh.nodes[moved[:8]])
 
 
 def test_fixed_nodes_do_not_move() -> None:
@@ -132,6 +195,11 @@ def test_fixed_nodes_do_not_move() -> None:
     fixed = moved[::3]
     after = balance_valence_triangles(mesh, replace(RELAX, fixed_nodes=fixed)).mesh
     np.testing.assert_array_equal(after.nodes[fixed], mesh.nodes[fixed])
+    mask = np.zeros(mesh.n_nodes, dtype=bool)
+    mask[fixed] = True
+    assert balance_valence_triangles(mesh, replace(RELAX, fixed_nodes=mask)).mesh.equals(after)
+    with pytest.raises(ValueError, match="one value per node"):
+        balance_valence_triangles(mesh, replace(RELAX, fixed_nodes=mask[:-1]))
     assert (after.nodes != mesh.nodes).any()
 
 
@@ -214,3 +282,14 @@ def test_far_from_the_origin_triangulate_keeps_its_fixed_points() -> None:
                                  pfix=[shift + (41.0, 137.0)])
     mesh = admesh.triangulate(domain, h_max=12.0, balance_valence=True, quality_gate=None)
     assert (mesh.nodes == shift + (41.0, 137.0)).all(axis=1).sum() == 1
+
+
+def test_many_fixed_points_stay_when_triangulate_balances() -> None:
+    """The nodes that would move are the points to keep, so that losing them shows."""
+    call = dict(h_max=0.12, quality_gate=None)
+    plain, balanced = (admesh.triangulate(L_SHAPE, balance_valence=on, **call) for on in (False, True))
+    moved = plain.nodes[(plain.nodes != balanced.nodes).any(axis=1)]
+    assert len(moved) >= 25
+    mesh = admesh.triangulate(replace(L_SHAPE, pfix=moved), balance_valence=True, **call)
+    have = set(map(tuple, mesh.nodes.tolist()))
+    assert all(tuple(p) in have for p in moved.tolist())

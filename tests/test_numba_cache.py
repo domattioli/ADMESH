@@ -14,7 +14,7 @@ import admesh
 pytest.importorskip("numba")
 
 SCRIPT = """
-import sys, tempfile
+import os, sys, tempfile
 import numba, numba.core.caching as caching
 
 def refuse(self):
@@ -35,6 +35,8 @@ from admesh._stages.mesh_size import solve_iter
 h = np.full((12, 12), 1.0)
 h[6, 6] = 0.1
 assert solve_iter(h, np.zeros_like(h), 1.0, 0.1, 0.2, 0.1)[6, 7] < 0.2
+if numba.config.CACHE_DIR:
+    assert os.stat(numba.config.CACHE_DIR).st_mode & 0o077 == 0
 print(numba.config.CACHE_DIR, bool(numba.config.DISABLE_JIT))
 """
 
@@ -79,7 +81,7 @@ def test_a_directory_others_can_write_is_not_used(tmp_path: Path, trap: str) -> 
     directory, _ = run_without_cache(tmp_path)
     assert Path(directory).parent == tmp_path
     assert Path(directory) != taken
-    assert Path(directory).stat().st_mode & 0o077 == 0
+    assert not Path(directory).exists()  # no other process can use it, so it goes at the end
 
 
 def test_numba_settings_stay_alone_when_the_cache_works() -> None:

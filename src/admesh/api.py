@@ -17,6 +17,7 @@ import dataclasses
 import functools
 import math
 import os
+import traceback
 import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, NamedTuple, Sequence
@@ -484,11 +485,13 @@ class Domain:
                 raise ValueError(f"Domain.from_polygon: {name} has a coordinate that is not finite")
             if len(np.unique(xy, axis=0)) < 3:
                 raise ValueError(f"Domain.from_polygon: {name} needs at least 3 different points")
+            if np.linalg.matrix_rank(xy - xy[0], tol=1e-12 * np.ptp(xy, axis=0).max()) < 2:
+                raise ValueError(f"Domain.from_polygon: {name} has all its points on one line")
             checked.append(xy)
         if not checked:
             raise ValueError("Domain.from_polygon: rings is empty")
         if pfix is not None:
-            pfix = _check_points("Domain.from_polygon", "pfix", pfix)
+            pfix = _check_points("Domain.from_polygon", "pfix", pfix) if np.size(pfix) else None
         return _domain_from_polygon(checked, pfix=pfix, bbox=bbox)
 
     @classmethod
@@ -1410,6 +1413,13 @@ def _check_points(where: str, name: str, value) -> np.ndarray:
     return pts
 
 
+def _raised_by_admesh(err: BaseException) -> bool:
+    """True if ADMESH raised ``err``, not a size field or a distance function that it called."""
+    names = [frame.f_globals.get("__name__", "") for frame, _ in traceback.walk_tb(err.__traceback__)]
+    own = [name.split(".")[0] for name in names if name.split(".")[0] not in ("numpy", "scipy")]
+    return bool(own) and own[-1] == "admesh"
+
+
 def _too_coarse(h0: float, seeded: bool) -> ValueError:
     """The error for a call whose nodes inside the domain make no triangle."""
     hint = " or pass other initial_points" if seeded else ""
@@ -2111,7 +2121,8 @@ def triangulate(
         p, t = _solve(port_domain, h0, fh, opts)
     except (ValueError, QhullError) as err:
         # QH6214: too few points, QH6154: all on one line, "zero-size": none at all.
-        if not any(code in str(err) for code in ("QH6214", "QH6154", "zero-size array")):
+        nothing_inside = any(code in str(err) for code in ("QH6214", "QH6154", "zero-size array"))
+        if not nothing_inside or not _raised_by_admesh(err):
             raise
         if ring_nodes is None:
             raise _too_coarse(h0, initial_points is not None) from err

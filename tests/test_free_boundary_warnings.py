@@ -12,6 +12,8 @@ from admesh import Domain
 
 GAP = "reach across a gap"
 SHARE = "covers only"
+SQUARE = [(0, 0), (10, 0), (10, 10), (0, 10)]
+HOLE = [(3, 3), (5, 3), (5, 5), (3, 5)]
 
 
 def messages(domain: Domain, **kwargs) -> list[str]:
@@ -73,3 +75,39 @@ def test_a_mesh_of_part_of_the_domain_warns(outline, h_max: float, share: int) -
     found = messages(Domain.from_polygon(outline), h_max=h_max, boundary="free")
     (message,) = [m for m in found if SHARE in m]
     assert abs(float(message.split("covers only ")[1].split(" %")[0]) - share) <= 1
+
+
+@pytest.mark.parametrize("width", [0.002, 0.0021, 0.003])
+def test_a_narrow_channel_is_measured_exactly_and_quickly(width: float) -> None:
+    """Samples of the box count a channel of this width double or not at all."""
+    channel = [(0, 0), (1, 0), (1, width), (width, width), (width, 1), (0, 1)]
+    assert messages(Domain.from_polygon(channel), h_max=width / 2, boundary="free") == []
+
+
+def test_edges_on_the_boundary_are_not_searched() -> None:
+    from admesh._free_boundary import bridging_edges
+
+    domain = Domain.from_polygon([(0, 0), (1, 0), (1, 0.01), (0, 0.01)])
+    mesh = admesh.triangulate(domain, h_max=0.005, boundary="free", quality_gate=None)
+    asked = []
+
+    def sdf(p):
+        asked.append(len(p))
+        return domain.sdf(p)
+
+    assert len(bridging_edges(mesh.nodes, mesh.elements, sdf)) == 0
+    assert sum(asked) < 40 * mesh.n_elements
+
+
+@pytest.mark.parametrize("rings, area", [
+    ([SQUARE], 100.0),
+    ([SQUARE, HOLE], 96.0),
+    ([SQUARE, HOLE, [(20, 0), (22, 0), (22, 2), (20, 2)]], None),  # two parts
+    ([SQUARE, HOLE, [(3.5, 3.5), (4.5, 3.5), (4.5, 4.5), (3.5, 4.5)]], None),  # a lake on the island
+    ([[(0, 0), (10, 10), (10, 0), (0, 10)]], None),  # crosses itself
+])
+def test_the_exact_area_is_used_for_an_outline_with_holes_only(rings, area) -> None:
+    from admesh._free_boundary import _polygon_area
+
+    got = _polygon_area([np.array(ring, dtype=float) for ring in rings])
+    assert got == (None if area is None else pytest.approx(area))

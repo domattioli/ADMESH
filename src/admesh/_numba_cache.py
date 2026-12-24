@@ -7,7 +7,9 @@ system, ``njit(cache=True)`` raises ``RuntimeError: cannot cache function``.
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import stat
 import tempfile
 
@@ -33,7 +35,9 @@ def _own_directory() -> str:
     private = not hasattr(os, "getuid") or (info.st_uid == user and not info.st_mode & 0o022)
     if stat.S_ISDIR(info.st_mode) and private and os.access(path, os.W_OK):
         return path
-    return tempfile.mkdtemp(prefix="admesh-numba-")
+    path = tempfile.mkdtemp(prefix="admesh-numba-")
+    atexit.register(shutil.rmtree, path, ignore_errors=True)  # no other process can find it
+    return path
 
 
 def ensure_numba_cache() -> str | None:

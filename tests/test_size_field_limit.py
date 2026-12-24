@@ -68,3 +68,35 @@ def test_nan_size_is_refused(bad):
 def test_field_without_a_finite_size_is_refused():
     with pytest.raises(ValueError, match="infinite everywhere"):
         limit_gradient(lambda p: np.full(len(p), np.inf), (0.0, 0.0, 1.0, 1.0), delta=0.05)
+
+
+@pytest.mark.parametrize("unit", [1.0, 1e4])
+def test_the_sweep_changes_the_time_but_not_the_field(monkeypatch, unit):
+    """The solver ends at the same sizes from the swept start and from the sizes themselves."""
+    from admesh import size_field
+
+    def spots(p):
+        near = np.minimum(np.hypot(*(p / unit - [0.4, 0.3]).T), np.hypot(*(p / unit - [1.5, 0.8]).T))
+        return unit * np.where(near < 0.05, 0.01, 0.4)
+
+    box = tuple(unit * v for v in BBOX)
+    swept = limit_gradient(spots, box, g=0.2, delta=0.01 * unit)
+    monkeypatch.setattr(size_field, "sweep_start", lambda h, g, delta: h)
+    cold = limit_gradient(spots, box, g=0.2, delta=0.01 * unit)
+    p = np.random.default_rng(0).uniform(box[:2], box[2:], (5000, 2))
+    np.testing.assert_allclose(swept(p), cold(p), rtol=1e-4)
+
+
+def test_a_small_spot_in_a_large_box_leaves_little_to_the_solver():
+    """It took 90 s: one pass per grid cell between the spot and the edge of the box."""
+    pytest.importorskip("numba")
+    from admesh._accel.gradient_sweep import sweep_start
+
+    x, y = np.meshgrid(*2 * [np.linspace(0.0, 10.0, 401)])
+    h = np.where(np.hypot(x - 5.0, y - 5.0) < 0.05, 0.01, 1.0)
+    start = sweep_start(h, 0.2, 0.025)
+    away = np.hypot(x - 5.0, y - 5.0)
+    want = np.minimum(1.0, 0.01 + 0.2 * away)
+    inner = (slice(1, -1),) * 2
+    assert np.abs(start - want)[inner].max() < 0.02
+    assert (start <= h).all()

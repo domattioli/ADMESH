@@ -20,6 +20,7 @@ from typing import Callable, Iterable
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 
+from admesh._accel.gradient_sweep import sweep_start
 from admesh._stages.mesh_size import solve_iter
 
 __all__ = ["SizeFieldFn", "compose_size_field", "limit_gradient"]
@@ -219,7 +220,7 @@ def limit_gradient(
             raise ValueError("limit_gradient: the size field must not be NaN, -inf or infinite everywhere")
         # No limited size can be larger than this, so it acts as infinity.
         H = np.where(finite, H, H[finite].max() + g * (diag + 8 * delta))
-    Hs = solve_iter(H, np.zeros_like(H), H.max(), H.min(), g, delta)
+    Hs = solve_iter(sweep_start(H, g, delta), np.zeros_like(H), H.max(), H.min(), g, delta)
     interp = RegularGridInterpolator(
         (ys, xs), Hs, bounds_error=False, fill_value=None
     )

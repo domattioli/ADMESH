@@ -38,8 +38,8 @@ class BalanceConfig:
     quality_gate
         A flip is refused if a new triangle has a lower quality. ``None``
         (default) refuses every flip that would lower the smallest quality of
-        the mesh (:func:`admesh.mesh_quality`), and no triangle below 0.05 is
-        made in any case. A number is used as it is, for the quality
+        the mesh (:func:`admesh.mesh_quality`) or add a triangle with a quality
+        below 0.3, and no triangle below 0.05 is made in any case. A number is used as it is, for the quality
         ``4 sqrt(3) area / (sum of squared edges)``: 0.05 gives more nodes with
         the ideal valence and some much worse triangles.
     relax
@@ -117,6 +117,8 @@ def _boundary_mask(mesh: "Mesh") -> np.ndarray:
     mask = np.zeros(mesh.n_nodes, dtype=bool)
     for seg in mesh.boundaries:
         mask[seg.node_ids] = True
+        if seg.back_nodes is not None:
+            mask[seg.back_nodes] = True
     edges = np.sort(np.concatenate([mesh.elements[:, k] for k in ([0, 1], [1, 2], [2, 0])]), axis=1)
     unique, count = np.unique(edges, axis=0, return_counts=True)
     mask[unique[count == 1]] = True
@@ -132,6 +134,11 @@ def _node_valence(mesh: Mesh) -> np.ndarray:
 #: Signed quality at or below this counts as flat. Rounding of metre-scale edges
 #: at UTM coordinates (up to 1e7) disturbs the quality by about 1e-9.
 _FLAT_QUALITY = 1e-8
+
+#: By default no flip adds a triangle below this quality. Without it a single bad
+#: triangle anywhere in the mesh would allow equally bad ones everywhere. The value
+#: is the smallest quality that :func:`admesh.triangulate` accepts by default.
+_POOR_QUALITY = 0.3
 
 
 def _signed_quality(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> float:
@@ -174,7 +181,8 @@ def balance_valence_triangles(
 
     Scans interior edges and flips those whose flip reduces the total
     absolute valence deficiency of interior nodes. By default no flip lowers
-    the smallest quality of the mesh. Boundary nodes never move, and an edge
+    the smallest quality of the mesh, and the number of triangles with a quality
+    below 0.3 does not grow. Boundary nodes never move, and an edge
     that joins two neighbours of a boundary segment is never flipped.
 
     An edge is flipped only when its two triangles have the same node order and
@@ -214,6 +222,9 @@ def balance_valence_triangles(
     floor = mesh_quality(nodes, elems)[0] * (1.0 - 1e-9) if config.quality_gate is None and len(elems) else 0.0
     gate = 0.05 if config.quality_gate is None else config.quality_gate
 
+    if not len(elems):
+        return BalanceResult(mesh, stats_before, stats_before, iterations=0, converged=True, edges_flipped=0)
+
     named = {
         (min(u, v), max(u, v))
         for seg in mesh.boundaries
@@ -222,7 +233,10 @@ def balance_valence_triangles(
         for u, v in zip(ids[:-1].tolist(), ids[1:].tolist())
     }
     movable = ~bnd
-    movable[np.asarray(config.fixed_nodes, dtype=np.int64)] = False
+    fixed = np.asarray(config.fixed_nodes)
+    if fixed.dtype == bool and fixed.shape != movable.shape:
+        raise ValueError(f"BalanceConfig.fixed_nodes: a mask needs one value per node, got {fixed.shape}")
+    movable[fixed if fixed.dtype == bool else fixed.astype(np.int64)] = False
     around: list[set[int]] = []  # triangles at each node
     if config.relax:
         from admesh._accel.patch_relax import relax_patch
@@ -235,17 +249,28 @@ def balance_valence_triangles(
     def _deficit(n: int, delta: int) -> int:
         return 0 if bnd[n] else abs(int(valence[n]) + delta - ideal)
 
-    def _good(tri, gate: float = gate) -> bool:
-        p = nodes[tri]
-        return abs(_signed_quality(*p)) >= gate and (floor == 0.0 or _radius_ratio(*p) >= floor)
+    def _floors(triangles) -> list[float]:
+        """Smallest quality that each of these triangles may get, the worst first."""
+        if config.quality_gate is not None:
+            return []
+        old = sorted(_radius_ratio(*nodes[tri]) for tri in triangles)
+        return [max(floor, min(_POOR_QUALITY, q) * (1.0 - 1e-9)) for q in old]
 
-    def _relaxed(pair: tuple[int, int], quad: tuple[int, ...]) -> bool:
+    def _good(triangles, floors: list[float], gate: float = gate) -> bool:
+        if any(abs(_signed_quality(*nodes[tri])) < gate for tri in triangles):
+            return False
+        return not floors or all(
+            q >= low for q, low in zip(sorted(_radius_ratio(*nodes[tri]) for tri in triangles), floors)
+        )
+
+    def _relaxed(pair: tuple[int, int], quad: tuple[int, ...], floors: list[float]) -> bool:
         """Relax the nodes around two flipped triangles; put them back if that is not good."""
         ring = sorted({int(n) for q in quad for ei in around[q] for n in elems[ei]})
         free = [i for i, n in enumerate(ring) if movable[n]]
         others = sorted({ei for i in free for ei in around[ring[i]]} - set(pair))
         # A triangle that was worse than the gate before may stay as bad as it was.
         limit = min([gate, *(abs(_signed_quality(*nodes[elems[ei]])) for ei in others)])
+        floors_others = _floors(elems[others])
         patch = [*pair, *others]
         ids, local = np.unique(elems[patch], return_inverse=True)
         origin = nodes[quad[0]].copy()
@@ -259,7 +284,7 @@ def balance_valence_triangles(
         moved = free[(x[free] != before[free]).any(axis=1)]
         old = nodes[ids[moved]].copy()
         nodes[ids[moved]] = x[moved] + origin
-        if all(_good(elems[ei]) for ei in pair) and all(_good(elems[ei], limit) for ei in others):
+        if _good(elems[list(pair)], floors) and _good(elems[others], floors_others, limit):
             return True
         nodes[ids[moved]] = old
         return False
@@ -311,7 +336,8 @@ def balance_valence_triangles(
             q_all = [_signed_quality(*nodes[tri]) for tri in (elems[t1], elems[t2], new1, new2)]
             if not (min(q_all) > _FLAT_QUALITY or max(q_all) < -_FLAT_QUALITY):
                 continue
-            good = _good(new1) and _good(new2)
+            floors = _floors((elems[t1], elems[t2]))
+            good = _good((new1, new2), floors)
             if not good and not config.relax:
                 continue
 
@@ -323,7 +349,7 @@ def balance_valence_triangles(
                 around[d].add(t1)
                 around[a].remove(t2)
                 around[c].add(t2)
-                if not _relaxed((t1, t2), (a, b, c, d)) and not good:
+                if not _relaxed((t1, t2), (a, b, c, d), floors) and not good:
                     elems[t1], elems[t2] = old1, old2
                     around[b].add(t1)
                     around[d].remove(t1)

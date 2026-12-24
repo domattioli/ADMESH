@@ -244,6 +244,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                 raise cursor.fail(
                     "node-count = 3 (triangle)", tokens[1]
                 )
+            corners = [0, 0, 0]
             for j in range(3):
                 one_based = _parse_int(
                     tokens[2 + j], cursor, f"integer vertex {j + 1}"
@@ -252,9 +253,11 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                     raise cursor.fail(
                         f"vertex id in [1, {n_nodes}]", tokens[2 + j]
                     )
-                elements[i, j] = one_based - 1  # → 0-based
-            if len(set(elements[i].tolist())) != 3:
+                corners[j] = one_based - 1  # → 0-based
+            n0, n1, n2 = corners
+            if n0 == n1 or n1 == n2 or n2 == n0:
                 raise cursor.fail("three different vertex ids", " ".join(tokens[2:5]))
+            elements[i] = corners
 
         # Open boundary block.
         n_open_segs_line = cursor.next_line("'NOPE' open-segment count")

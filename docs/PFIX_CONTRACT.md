@@ -1,6 +1,6 @@
 # Fixed points
 
-Every point in `Domain.pfix` that lies in the domain is a node of the mesh, with exactly the same coordinates. Use it for places that must keep their position when the domain is meshed again, such as an inlet, a gauge or the end of a structure.
+Every point in `Domain.pfix` that lies in the domain is a node of the mesh, with exactly the same coordinates (one exception with a free boundary is below). Use it for places that must keep their position when the domain is meshed again, such as an inlet, a gauge or the end of a structure.
 
 ```python
 import admesh
@@ -19,6 +19,7 @@ assert (mesh.nodes == (1.0, 0.5)).all(axis=1).any()
 - The shape is `(K, 2)`. A single point may be a flat pair. Values that are not finite raise a `ValueError`.
 - The solver never moves a fixed point, and `balance_valence` keeps it too.
 - Points outside the domain are left out without a message.
+- With `boundary="free"` the solver can also leave out a point that is much closer than the element size to the boundary or to another fixed point. With `boundary="fixed"` it keeps every one.
 - The place of a fixed point in `mesh.nodes` is not defined. Find it by its coordinates.
 - Two fixed points much closer than the element size, or one close to the boundary, make thin triangles. The quality gate can then raise; pass `quality_gate=None` to accept them.
 - Depths are not part of the contract. Set them on the mesh.
