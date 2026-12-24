@@ -1,8 +1,5 @@
 # Contributing to ADMESH
 
-ADMESH is an automatic unstructured mesh generator for 2D shallow-water domains.
-This guide covers what you need to make changes locally and open a pull request.
-
 ## Dev setup
 
 ```bash
@@ -11,56 +8,50 @@ cd ADMESH
 pip install -e ".[dev]"
 ```
 
-Requirements: Python ≥ 3.11. Core deps (NumPy, SciPy, Numba, Shapely) install automatically. Optional viz extras via `pip install -e ".[dev,viz]"`.
+ADMESH needs Python 3.11 or newer. For plotting, install `".[dev,viz]"` instead.
 
 ## Running tests
 
 ```bash
-# Standard lane (matches CI; ~30s on a laptop)
+# Standard lane (matches CI)
 pytest -m "not slow" -q
 
-# Full suite including slow real-world fixtures
-pytest -q
+# Slow tests on real-world fixtures
+pytest -m slow -q
 
 # Specific file or test
 pytest tests/test_api_triangulate.py -v
-pytest tests/test_distmesh.py::test_distmesh2d_basic -v
+pytest tests/test_distmesh.py::test_distmesh2d_unit_square_coarse -v
 
 # With coverage
 pytest --cov=admesh --cov-report=term-missing
 ```
 
-See `TESTING.md` for the full marker reference and fixture-data layout.
+See [`tests/TESTING.md`](tests/TESTING.md) for the markers and the fixture layout.
 
 ## Branch contract
 
-- All in-progress work lives on `development`. Open issues directly
-  against that branch; do not push directly to `main`.
-- Feature specs (`specs/NNN-name/`) may live on their own short-lived
-  `NNN-name` branches and merge back to `development` when complete.
-- Never push to `main` from a fork or local clone.
+- Work lives on `development`. Never push to `main`.
+- Feature specs (`specs/NNN-name/`) may use a short-lived `NNN-name` branch
+  that merges back to `development`.
 - Never force-push to `main`, `development`, or any branch with an
   open pull request from another contributor.
 - Never use `--no-verify`, `--no-gpg-sign`, or any other flag that skips
-  configured git hooks unless explicitly approved by a maintainer in a
-  comment on the PR.
+  git hooks unless a maintainer approves it in a comment on the PR.
 
 ## Filing an issue
 
-- ADMESH bug, feature, or doc gap → file at
-  [github.com/domattioli/ADMESH/issues](https://github.com/domattioli/ADMESH/issues).
-  Include: minimal repro, expected vs. actual, ADMESH version
-  (`python -c "import admesh; print(admesh.__version__)"`),
-  and OS / Python version.
+Report bugs, feature requests and gaps in the documentation at
+[github.com/domattioli/ADMESH/issues](https://github.com/domattioli/ADMESH/issues).
+For a bug, include a minimal example, what you expected, what happened, the
+ADMESH version (`python -c "import admesh; print(admesh.__version__)"`), and
+your OS and Python version.
 
 ## Code style
 
-- Run `ruff check admesh tests` and `ruff format admesh tests` before committing.
-- Run `mypy admesh` for type-check signal (not gating yet, but soon).
-- Numeric code stays faithful to the MATLAB `01_ADMESH_Library` reference:
-  the 13 locked stage modules under `src/admesh/_stages/` must remain
-  numerically equivalent to the pinned MATLAB source. Any divergence needs a
-  `docs/PORTING_NOTES.md` entry.
+- Run `ruff check src/admesh tests` and `ruff format src/admesh tests` before
+  committing.
+- Run `mypy src/admesh` to check types. It does not block a pull request.
 
 ## Porting rules
 
@@ -77,7 +68,7 @@ every change:
 - Map one MATLAB function to one snake-case Python function. Each ported
   function's docstring cites its MATLAB path and the pinned commit.
 - Python uses 0-based indices. Convert MATLAB indexing explicitly and record
-  non-obvious substitutions in `docs/PORTING_NOTES.md`.
+  non-obvious substitutions and any divergence in `docs/PORTING_NOTES.md`.
 - MATLAB column-major order matters only at input and output boundaries.
   Internal arrays use normal NumPy layout.
 - Treat numerical divergence from the MATLAB reference as a defect. Do not
@@ -96,7 +87,7 @@ every change:
 
 ## Commit messages
 
-- Conventional-commits style preferred: `feat: ...`, `fix: ...`, `chore: ...`,
+- Prefer the conventional-commits style: `feat: ...`, `fix: ...`, `chore: ...`,
   `docs: ...`, `test: ...`, `refactor: ...`.
 - Reference the issue: `Resolve #NN: ...` or `Refs #NN: ...`.
 - Feature-spec commits: `spec NNN ${PHASE}: ...` (e.g. `spec 009 R1: ...`).
@@ -105,11 +96,10 @@ every change:
 
 - Target `development`, not `main`.
 - Mark as draft until CI is green.
-- Include a "Test plan" section in the body. If the PR is documentation-only,
-  say so explicitly.
+- Include a "Test plan" section in the body, or say that the PR changes only
+  documentation.
 - Link the issue with `Closes #NN` in the description.
 
 ## Share your mesh
 
-
-Meshes are a useful contribution. If you have a fort.14 mesh you can share, please submit it by opening an issue in this repository (https://github.com/domattioli/ADMESH/issues/new). Choose a license, name the generator, and describe the region and resolution. See [docs/share-your-mesh.md](docs/share-your-mesh.md) for details.
+To share a `fort.14` mesh, see [docs/share-your-mesh.md](docs/share-your-mesh.md).

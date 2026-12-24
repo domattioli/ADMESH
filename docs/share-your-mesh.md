@@ -1,7 +1,6 @@
 # Share your mesh
 
-
-We are building an open collection of ADCIRC fort.14 meshes for testing mesh tools. If you have a mesh you can share, we would be glad to receive it.
+We are building an open collection of ADCIRC fort.14 meshes for testing mesh tools.
 
 ## What we accept
 
@@ -21,11 +20,9 @@ Open an issue in this repository (https://github.com/domattioli/ADMESH/issues/ne
 
 ## Before you share
 
-Check that the mesh is yours to share. Remove anything confidential from the title line. For a large file, paste a download link instead of uploading it.
+Remove anything confidential from the title line. For a large file, paste a download link instead of uploading it.
 
-## Questions
-
-Open an issue in this repository. We will reply as soon as we can.
+For questions, open an issue in this repository.
 
 ## Turn off the share hint
 

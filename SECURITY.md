@@ -1,60 +1,51 @@
 # Security Policy
 
-ADMESH is a Python library for automatic unstructured mesh generation for
-2D shallow-water models. It is **currently distributed on PyPI** as
-`admesh2D`. This policy describes our vulnerability reporting
-process and security scope.
+This policy covers the `admesh2D` package on PyPI.
 
 ## Supported versions
 
 | Version | Supported |
 |---|---|
-| `1.0.x` (current PyPI release) | ✅, receives fixes |
-| `0.5.x` and earlier | ❌, best-effort only |
+| `1.x` (current release: 1.3.0) | yes |
+| before 1.0.0 | best effort only |
 
 Versions before 1.0.0 receive fixes only for critical supply-chain
-security issues (e.g., malicious dependency uploads); normal bug fixes are
-not backported. For non-critical updates, upgrade to `1.0.x`.
+security issues (e.g., malicious dependency uploads). For all other fixes,
+upgrade to the current release.
 
 ## Reporting a vulnerability
 
-**Please do not open a public issue for security problems.**
-
-Report privately through GitHub's
+**Do not open a public issue for security problems.** Report privately
+through GitHub's
 [private vulnerability reporting](https://github.com/domattioli/ADMESH/security/advisories/new)
 for this repository. If that is unavailable to you, contact the maintainer
 via their GitHub profile ([@domattioli](https://github.com/domattioli)) and
 request a private channel.
 
-When reporting, please include:
+Include:
 
-- A description of the issue and its impact.
-- Steps to reproduce (a minimal proof of concept where practical).
-- Affected paths / components (package, tests, dependencies).
-- Any suggested remediation.
+- The issue and its impact.
+- Steps to reproduce, with a minimal proof of concept where practical.
+- The affected paths or components (package, tests, dependencies).
+- Any suggested fix.
 
-We aim to acknowledge a report within a reasonable window and will coordinate a
-fix and disclosure timeline with you.
+We will coordinate the fix and the disclosure timeline with you.
 
 ## Scope notes
 
 - **Secrets.** No tokens, database URLs, API keys, or production credentials
-  are committed. Dependencies and build artifacts read secrets from the
-  environment only.
-- **Input validation.** The library accepts domain files (TOML, JSON,
+  are committed. Secrets are read from the environment only.
+- **Input files.** The library accepts domain files (TOML, JSON,
   fort.14) and polygons from user code. Malformed input that crashes the
   solver is a normal bug, not a security vulnerability, unless it enables
   arbitrary code execution or bypasses intended access controls.
-- **Dependency security.** ADMESH depends on NumPy, SciPy, Numba, and Shapely.
-  We monitor major dependency releases and patch versions for security issues.
-  A malicious upload to PyPI or a supply-chain compromise of a dependency is
+- **Dependencies.** ADMESH depends on NumPy, SciPy, Numba, and Shapely.
+  We monitor their releases for security issues. A malicious upload to PyPI or a supply-chain compromise of a dependency is
   in scope.
 - **Numerical bugs.** Incorrect mesh generation, negative element areas, or
-  convergence failures are correctness bugs, not security vulnerabilities. Report
-  them as normal issues.
+  convergence failures are normal bugs. Report them as public issues.
 
 ## Out of scope
 
 - Findings that require a compromised maintainer machine or PyPI account.
-- Denial of service against ephemeral test or demo surfaces (no public
-  deployment exposed).
+- Denial of service against test or demo deployments.
