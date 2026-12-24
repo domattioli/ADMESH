@@ -116,7 +116,7 @@ def test_free_boundary_without_a_channel_is_not_refined(kind):
                            quality_gate=(0, 0), channel_refine=refine)
         for refine in (True, False)
     )
-    assert len(on.nodes) <= 1.15 * len(off.nodes)
+    assert len(on.nodes) == len(off.nodes)  # 88; it was 5793
 
 
 def test_free_boundary_follows_the_channel_field():
@@ -152,3 +152,11 @@ def test_lattice_starts_at_the_smallest_size_of_the_field(boundary, monkeypatch)
     smallest = float(np.min(seen["fh"](p[np.asarray(dom.sdf(p)) < 0.0])))
     assert smallest < 0.25 / 4
     assert 0.95 * smallest <= seen["h0"] <= 1.05 * smallest
+
+
+def test_free_boundary_keeps_the_memory_limit(monkeypatch):
+    monkeypatch.setattr(admesh.api, "_MAX_LATTICE_NODES", 2000)
+    with pytest.warns(UserWarning, match="needs too much memory"):
+        m = admesh.triangulate(_dom(), h_max=0.25, seed=0, boundary="free",
+                               quality_gate=(0, 0), channel_refine=True)
+    assert len(m.elements) > 0
