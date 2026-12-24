@@ -321,9 +321,9 @@ class Domain:
         """
         from admesh.loaders import _counterclockwise
 
-        # The ring walk follows the element direction. With every element
-        # counterclockwise no ring is lost, outer rings run counterclockwise
-        # and holes clockwise.
+        # The ring walk follows the element direction. When neighbours turn the
+        # same way no ring is lost, and with every part counterclockwise outer
+        # rings run counterclockwise and holes clockwise.
         mesh = _counterclockwise(mesh)
 
         # Extract boundary segments (rings) from the mesh

@@ -11,7 +11,9 @@ import pytest
 import admesh
 from admesh.api import BoundarySegment, BoundaryType, Domain, Mesh
 
-WEIR_MESH = Path(__file__).parent / "fixtures/fort14/adcirc_examples/wetting_and_drying_test.14"
+ADCIRC_EXAMPLES = Path(__file__).parent / "fixtures/fort14/adcirc_examples"
+WEIR_MESH = ADCIRC_EXAMPLES / "wetting_and_drying_test.14"
+WNAT_MESH = ADCIRC_EXAMPLES / "wnat_test.14"
 
 
 def _grid_mesh(cells: list[tuple[float, float, float]]) -> Mesh:
@@ -99,6 +101,40 @@ def test_winding_of_the_source_does_not_matter(which) -> None:
     assert (domain.sdf(_centroids(mesh)) < 0).all()
     assert domain.sdf(np.array([[1.1, 1.1]]))[0] > 0  # hole, beside the inner part
     np.testing.assert_array_equal(mesh.elements, before)
+
+
+@pytest.mark.parametrize("fixture", [WEIR_MESH, WNAT_MESH], ids=["weir-mesh", "wnat"])
+def test_published_mesh_with_half_its_elements_turned_round(fixture) -> None:
+    mesh = admesh.read_fort14(fixture)
+    half = np.random.default_rng(0).random(mesh.n_elements) < 0.5
+    elements = np.where(half[:, None], mesh.elements[:, ::-1], mesh.elements)
+
+    turned = Domain.from_mesh(dataclasses.replace(mesh, elements=elements))
+
+    np.testing.assert_array_equal(
+        turned.sdf(_centroids(mesh)), Domain.from_mesh(mesh).sdf(_centroids(mesh))
+    )
+
+
+def _folded_mesh() -> Mesh:
+    """4 x 4 block whose rim node (2, 0) is pushed up past the node (2, 1)."""
+    mesh = _grid_mesh([(float(x), float(y), 1.0) for y in range(4) for x in range(4)])
+    nodes = mesh.nodes.copy()
+    nodes[(nodes == [2.0, 0.0]).all(axis=1)] = [2.0, 1.3]
+    return dataclasses.replace(mesh, nodes=nodes)
+
+
+def test_element_folded_over_the_rim_does_not_break_the_ring(tmp_path) -> None:
+    # Two rim elements have negative area but fit their neighbours. Turning
+    # them round would cut the outer ring open.
+    mesh = _folded_mesh()
+    path = tmp_path / "folded.14"
+    admesh.write_fort14(mesh, path)
+    inside, outside = [[3.5, 3.5], [0.5, 2.5]], [[2.0, 0.2], [5.0, 1.0]]
+
+    for domain in (Domain.from_mesh(mesh), admesh.load_domain_from_fort14(path)):
+        assert (domain.sdf(np.array(inside)) < 0).all()
+        assert (domain.sdf(np.array(outside)) > 0).all()
 
 
 def test_two_parts_that_touch_at_one_node_are_both_inside() -> None:
