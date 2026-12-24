@@ -111,7 +111,7 @@ Pythonic API + ADCIRC fort.14 I/O surface in `admesh/api.py`, `admesh/fort14.py`
 - `node_id_disk = node_id_internal + 1`
 - `depth_disk = -elevation_internal`
 
-**Behavior diff**: `Mesh.bathymetry` of all-zeros round-trips as `None`. Real bathymetry round-trips bit-for-bit within writer's `precision=` (default 6 decimal places).
+**Behavior diff**: `Mesh.bathymetry` of all-zeros round-trips as `None`. Real bathymetry round-trips bit-for-bit within writer's `precision=` (default 10 decimal places).
 
 ### fort.14 I/O: weir, pipe and periodic boundaries
 

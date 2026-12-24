@@ -23,10 +23,7 @@ The simplest workflow: define a polygon by its vertex ring, call
 outer = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
 hole = np.array([[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]])
 
-domain = admesh.Domain(
-    sdf=lambda p: ...,  # signed-distance function over the multi-ring polygon
-    bbox=(0.0, 0.0, 1.0, 1.0),
-)
+domain = admesh.Domain.from_polygon([outer, hole])
 
 mesh = admesh.triangulate(domain, h_max=0.05)
 
@@ -34,10 +31,10 @@ print(mesh.n_nodes, mesh.n_elements)
 print("min quality:", mesh.quality.min())
 ```
 
-For polygon-based domains, the canonical builder is
-[`admesh.load_domain_from_json`](api/loaders.md), see that page for the
-expected JSON schema. The `admesh.Domain` constructor accepts a signed-
-distance callable directly when you want full control.
+The first ring is the outline, every further ring an island. For a single ring
+pass the array itself. [`admesh.load_domain_from_json`](api/loaders.md) reads the
+same rings from a file. The `admesh.Domain` constructor accepts a signed-distance
+callable directly when you want full control.
 
 ## Round-trip an ADCIRC `fort.14`
 
@@ -46,11 +43,12 @@ src = admesh.read_fort14("examples/coast.14")
 src.to_fort14("examples/coast_out.14")
 
 roundtripped = admesh.read_fort14("examples/coast_out.14")
-assert src.equals(roundtripped)
+assert src.equals(roundtripped, atol=1e-6)
 ```
 
-`Mesh.equals` tolerates `atol=1e-5` on node coordinates and exact match on
-connectivity + boundary segments. The `Fort14ParseError` exception carries
+`fort.14` files hold coordinates and depths with six decimals, hence the
+tolerance; the default is `atol=1e-10`. `Mesh.equals` compares connectivity and
+boundary segments exactly. The `Fort14ParseError` exception carries
 `line_no / expected / actual` for any malformed input.
 
 Weirs, pipes and periodic boundaries keep their data: `BoundarySegment` has
@@ -72,7 +70,8 @@ fresh = admesh.triangulate(domain, h_min=10.0, h_max=200.0)
 `Domain.from_mesh` extracts the outer boundary ring of every separate part
 of the mesh and any interior holes, then builds a Shapely-backed SDF
 plus a bathymetry interpolant from the source mesh's depth values. The
-boundary segments of the new mesh are derived from the new mesh, not
+new mesh gets its depths from that interpolant, linear in each triangle of
+the source. The boundary segments of the new mesh are derived from the new mesh, not
 copied from the source.
 
 ## Custom size-field contribution
@@ -81,14 +80,19 @@ Pass a callable that maps `(N, 2)` points to `(N,)` desired edge lengths.
 Multiple contributions can be combined via `compose_size_field`.
 
 ```python
+import admesh
+import numpy as np
+
+domain = admesh.Domain.from_polygon([(0, 0), (6000, 0), (6000, 4000), (0, 4000)])
+
 def refine_near_inlet(points):
-    """Tighten edges within 500 m of the inlet at x=1500."""
-    return 50.0 + 0.2 * np.abs(points[:, 0] - 1500.0)
+    """Tighten edges near the inlet at x=1500, down to 50 m."""
+    return np.clip(50.0 + 0.2 * np.abs(points[:, 0] - 1500.0), 20.0, 500.0)
 
 def refine_near_island(points):
     """Tighten edges within 100 m of a circular island at (3000, 2000)."""
     d = np.linalg.norm(points - np.array([3000.0, 2000.0]), axis=1)
-    return 20.0 + 0.5 * np.clip(d - 100.0, 0.0, None)
+    return np.clip(20.0 + 0.5 * (d - 100.0), 20.0, 500.0)
 
 mesh = admesh.triangulate(
     domain,
@@ -102,6 +106,14 @@ mesh = admesh.triangulate(
 The default `combine` is `np.minimum.reduce`, at every point, the tightest
 of the contributions wins. Pass `np.add` or `np.maximum.reduce` to change
 the policy.
+
+Sizes that jump from small to large give poor triangles at the jump. Pass
+`gradation` to limit how fast they grow: with `gradation=0.1` the element size
+changes by at most 0.1 over a distance of 1.
+
+```python
+mesh = admesh.triangulate(domain, h_max=500.0, size_field=my_sizes, gradation=0.1)
+```
 
 ## Load from the registry
 
@@ -164,6 +176,12 @@ print(f"Flipped {result.edges_flipped} edges in {result.iterations} passes")
 print(f"Interior valence after: mean={result.stats_after.mean_val:.2f}")
 ```
 
+No flip lowers the smallest quality of the mesh or adds a triangle with a quality below 0.3. With
+`BalanceConfig(relax=True)` the nodes around a flipped edge move as well, which
+allows more flips; boundary nodes stay in place. `triangulate(...,
+balance_valence=True)` does the same to a mesh as it is generated. Both work on
+the finished mesh, because the solver would undo the flips.
+
 See [`BalanceConfig`](api/valence.md) for tuning the target.
 
 ## Visualization
@@ -176,7 +194,7 @@ import matplotlib.pyplot as plt
 from admesh.viz import plot_mesh
 
 fig, ax = plt.subplots(figsize=(8, 6))
-plot_mesh(mesh, ax=ax, show_boundary=True)
+plot_mesh(mesh, ax=ax)
 plt.show()
 ```
 

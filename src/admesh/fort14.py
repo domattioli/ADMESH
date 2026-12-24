@@ -18,13 +18,14 @@ deterministic — given the same ``Mesh``, emits byte-identical output.
 from __future__ import annotations
 
 import io
+import math
 import os
 import warnings
 from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import _LAND_COLUMNS, BoundarySegment, Mesh, _LandColumns
+from admesh.api import _LAND_COLUMNS, BoundarySegment, Mesh, _check_node_ids, _LandColumns, _warn_caller, _warn_missing_depth
 from admesh.boundary_types import BoundaryType
 from admesh.share_hint import maybe_log_share_hint
 
@@ -112,6 +113,14 @@ def _parse_count(token: str, cursor: _Cursor, expected: str) -> int:
     return count
 
 
+def _room(shape: tuple[int, ...], dtype: type, cursor: _Cursor, what: str) -> np.ndarray:
+    """Return an empty array, or fail if a damaged count asks for more than the memory."""
+    try:
+        return np.empty(shape, dtype=dtype)
+    except (MemoryError, OverflowError, ValueError):
+        raise cursor.fail(f"a number of {what} that fits in memory", str(shape[0])) from None
+
+
 def _parse_float(token: str, cursor: _Cursor, expected: str) -> float:
     try:
         return float(token)
@@ -193,8 +202,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
             )
 
         # Node block: NN lines of "id x y depth"
-        nodes = np.empty((n_nodes, 2), dtype=np.float64)
-        bathymetry = np.empty(n_nodes, dtype=np.float64)
+        nodes = _room((n_nodes, 2), np.float64, cursor, "nodes")
+        bathymetry = _room((n_nodes,), np.float64, cursor, "nodes")
         for i in range(n_nodes):
             line = cursor.next_line(f"node {i + 1} of {n_nodes}")
             tokens = line.split()
@@ -207,13 +216,15 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                 raise cursor.fail(
                     f"monotonic 1-based node id {i + 1}", tokens[0]
                 )
-            nodes[i, 0] = _parse_float(tokens[1], cursor, "float x")
-            nodes[i, 1] = _parse_float(tokens[2], cursor, "float y")
+            for j, name in enumerate("xy"):
+                nodes[i, j] = _parse_float(tokens[1 + j], cursor, f"float {name}")
+                if not math.isfinite(nodes[i, j]):
+                    raise cursor.fail(f"finite {name}", tokens[1 + j])
             # ADCIRC stores depth (positive-down); convert to elevation.
             bathymetry[i] = -_parse_float(tokens[3], cursor, "float depth")
 
         # Element block: NE lines of "id 3 n1 n2 n3" — 1-based.
-        elements = np.empty((n_elements, 3), dtype=np.int64)
+        elements = _room((n_elements, 3), np.int64, cursor, "elements")
         for i in range(n_elements):
             line = cursor.next_line(f"element {i + 1} of {n_elements}")
             tokens = line.split()
@@ -233,6 +244,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                 raise cursor.fail(
                     "node-count = 3 (triangle)", tokens[1]
                 )
+            corners = [0, 0, 0]
             for j in range(3):
                 one_based = _parse_int(
                     tokens[2 + j], cursor, f"integer vertex {j + 1}"
@@ -241,7 +253,11 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                     raise cursor.fail(
                         f"vertex id in [1, {n_nodes}]", tokens[2 + j]
                     )
-                elements[i, j] = one_based - 1  # → 0-based
+                corners[j] = one_based - 1  # → 0-based
+            n0, n1, n2 = corners
+            if n0 == n1 or n1 == n2 or n2 == n0:
+                raise cursor.fail("three different vertex ids", " ".join(tokens[2:5]))
+            elements[i] = corners
 
         # Open boundary block.
         n_open_segs_line = cursor.next_line("'NOPE' open-segment count")
@@ -273,7 +289,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                     bc_code = int(seg_tokens[1])
                 except (TypeError, ValueError):
                     bc_code = 0
-            ids = np.empty(n_seg_nodes, dtype=np.int64)
+            ids = _room((n_seg_nodes,), np.int64, cursor, "boundary nodes")
             for j in range(n_seg_nodes):
                 tok = cursor.next_line(
                     f"open-segment node {j + 1} of {n_seg_nodes}"
@@ -318,7 +334,7 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                 seg_tokens[0], cursor, "integer land-segment node count"
             )
             bc_code = _parse_int(seg_tokens[1], cursor, "integer IBTYPE")
-            ids = np.empty(n_seg_nodes, dtype=np.int64)
+            ids = _room((n_seg_nodes,), np.int64, cursor, "boundary nodes")
             columns = _LAND_COLUMNS.get(bc_code)
             extra: list[list[float]] = []
             for j in range(n_seg_nodes):
@@ -448,7 +464,7 @@ def write_fort14(
     mesh: Mesh,
     path: "str | os.PathLike[str] | TextIO",
     *,
-    precision: int = 6,
+    precision: int = 10,
 ) -> None:
     """Serialize ``mesh`` to ADCIRC v55 fort.14 format.
 
@@ -470,7 +486,8 @@ def write_fort14(
         Destination file path, or an already-open text stream (written to in
         place and left open by the caller).
     precision : int, optional
-        Number of decimal places for emitted coordinates (default ``6``).
+        Number of decimal places for emitted coordinates (default ``10``, which is
+        about 0.01 mm in degrees).
         Must be ``>= 1``.
 
     Returns
@@ -481,11 +498,25 @@ def write_fort14(
     Raises
     ------
     ValueError
-        If ``precision < 1``.
+        If ``precision < 1``, or if the mesh names a node it does not have.
+
+    Warns
+    -----
+    UserWarning
+        If ``mesh.bathymetry`` is not set. The file then has depth 0 at every
+        node, which a tide model accepts as it is. Also if a depth is NaN or
+        infinite; it is written as it is.
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")
 
+    _check_node_ids(mesh, "write_fort14")
+    if mesh.bathymetry is None:
+        _warn_caller(
+            "write_fort14: Mesh.bathymetry is not set, so the file has depth 0 at every node. "
+            "Set it (elevation, positive up) before a model run."
+        )
+    _warn_missing_depth(mesh.bathymetry, "write_fort14")
     open_segs = [s for s in mesh.boundaries if s.is_open]
     land_segs = [s for s in mesh.boundaries if not s.is_open]
     bathy = (

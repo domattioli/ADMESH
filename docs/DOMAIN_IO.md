@@ -19,6 +19,15 @@ mesh = admesh.triangulate("my_domain.json", h_max=0.1)
 mesh = admesh.triangulate("existing_mesh.14", h_max=0.05)
 ```
 
+### Use coordinates in memory
+
+```python
+outline = [(0, 0), (4, 0), (4, 2), (0, 2)]
+island = [(1.0, 0.8), (1.5, 0.8), (1.5, 1.2), (1.0, 1.2)]
+domain = admesh.Domain.from_polygon([outline, island])
+mesh = admesh.triangulate(domain, h_max=0.25)
+```
+
 ### Draw a domain in the browser
 
 [admesh.domattioli.com](https://admesh.domattioli.com/) lets you draw a domain, mesh it and download the fort.14 file without installing Python.
@@ -295,8 +304,7 @@ import admesh.domains
 # Legacy access
 domain_obj = admesh.domains.UNIT_SQUARE
 # Convert to new format
-from admesh.api import domain_from_sdf
-domain = domain_from_sdf(domain_obj.fd, bbox=domain_obj.bbox)
+domain = admesh.Domain(sdf=domain_obj.fd, bbox=domain_obj.bbox)
 ```
 
 New code should use the file-based or registry-based loaders.

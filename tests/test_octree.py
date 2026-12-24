@@ -9,7 +9,7 @@ import pytest
 
 from admesh import Domain as ApiDomain, triangulate
 from admesh._stages.domains import UNIT_SQUARE, L_SHAPE
-from admesh.octree import build_octree, leaf_graph, locate, interpolate, octree_size_field
+from admesh.octree import build_octree, leaf_graph, locate, interpolate, interpolate_smooth, octree_size_field
 
 
 class MockDomain:
@@ -524,3 +524,68 @@ class TestTriangulateBackgroundOctree:
         # (exact difference depends on adaptive refinement)
         assert mesh_uniform.n_elements > 0
         assert mesh_octree.n_elements > 0
+
+
+@pytest.mark.parametrize("padding", [0.0, 0.25])
+def test_points_on_the_far_edge_belong_to_the_last_cell(padding):
+    """The box is an exact multiple of the cell, so the far edge starts a cell that does not exist."""
+
+    class Box:
+        bbox = (0.0, 0.0, 2.0, 1.0)
+
+    tree = build_octree(Box, oracle=lambda c: 0.03 + 0.1 * np.hypot(c[:, 0] - 2, c[:, 1] - 1),
+                        h_min=0.03, h_max=0.25, padding=padding)
+    x0, y0, x1, y1 = tree.bbox
+    t = np.linspace(0.0, 1.0, 101)
+    pts = np.vstack([
+        np.column_stack([np.full(101, x1), y0 + t * (y1 - y0)]),
+        np.column_stack([x0 + t * (x1 - x0), np.full(101, y1)]),
+    ])
+    leaf = locate(tree, pts)
+    size = tree.root_size / 2.0 ** tree.depth[leaf]
+    low = np.column_stack([tree.x0 + tree.ix[leaf] * size, tree.y0 + tree.iy[leaf] * size])
+    assert (pts >= low - 1e-12).all()
+    assert (pts <= low + size[:, None] + 1e-12).all()
+
+
+def test_lookup_and_blend_follow_their_definitions():
+    """Leaf by containment, value by inverse square distance over the leaf and its neighbours."""
+    rng = np.random.default_rng(3)
+
+    class Box:
+        bbox = (-3.0, 2.0, 1.0, 5.0)
+
+    def size(p):
+        return np.clip(0.1 + 0.4 * np.hypot(p[:, 0] + 1.3, p[:, 1] - 3.1), 0.1, 1.0)
+
+    tree = build_octree(Box, h_min=0.1, h_max=1.0, oracle=size)
+    values = size(tree.centers)
+    pts = rng.uniform((-3.0, 2.0), (1.0, 5.0), (300, 2))
+    assert len(set(tree.depth.tolist())) > 2
+
+    leaf = locate(tree, pts)
+    assert (np.abs(pts - tree.centers[leaf]) <= tree.size[leaf, None] / 2 * (1 + 1e-12)).all()
+
+    edges, _ = leaf_graph(tree)
+    blended = []
+    for p, i in zip(pts, leaf):
+        near = [i, *edges[edges[:, 0] == i, 1], *edges[edges[:, 1] == i, 0]]
+        w = 1.0 / (((p - tree.centers[near]) ** 2).sum(axis=1) + (tree.root_size * 1e-6) ** 2)
+        blended.append((w * values[near]).sum() / w.sum())
+    np.testing.assert_allclose(interpolate_smooth(tree, values, pts), blended, rtol=1e-12)
+
+
+def test_a_hole_in_the_oracle_stays_a_hole():
+    """NaN in one place is no limit there; the gradient limiter spread it to every leaf."""
+
+    domain = ApiDomain.from_polygon([(0, 0), (1, 0), (1, 1), (0, 1)])
+
+    def oracle(p):
+        size = 0.05 + 0.1 * p[:, 0]
+        return np.where(np.hypot(p[:, 0] - 0.7, p[:, 1] - 0.7) < 0.15, np.nan, size)
+
+    p = np.random.default_rng(0).uniform(0, 1, (500, 2))
+    size = octree_size_field(domain, h_min=0.02, h_max=0.2, oracle=oracle)(p)
+    far = np.hypot(p[:, 0] - 0.7, p[:, 1] - 0.7) > 0.35
+    assert np.isfinite(size).all()
+    np.testing.assert_allclose(size[far], oracle(p[far]), atol=0.02)

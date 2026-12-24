@@ -3,6 +3,24 @@
 Round-trip read and write for the ADCIRC v55 `fort.14` mesh format and the
 Gmsh 2.2 ASCII `.msh` format.
 
+## Depth
+
+`Mesh.bathymetry` is elevation, positive up: water 10 m deep is `-10`. Files hold
+depth, positive down, as ADCIRC defines it: the same node has `10` in `fort.14` and
+in `.msh`. The readers and writers change the sign, so do not change it yourself.
+CHILmesh uses the same sign in its files.
+
+- A new mesh takes its depths from `Domain.bathymetry`. `Domain.from_mesh` and
+  `load_domain_from_fort14` fill it from the old mesh, linear in each triangle. Use
+  `admesh.triangulate(domain, ...)` and the depths come along.
+- `write_fort14` warns when a mesh has no depth, because the file then holds
+  depth 0 at every node.
+- ADMESH 1.2.0 and earlier wrote elevation to `.msh`, the opposite sign. Files of
+  this version say in a `$Comments` section that they hold depth. `read_msh` warns
+  about a file with values and without that line. Pass `z="elevation"` for a file
+  from ADMESH 1.2.0 or earlier, and `z="depth"` for one from CHILmesh or another
+  tool that writes depth.
+
 ## Boundary codes of generated meshes
 
 `triangulate()` labels the boundary rings of a new mesh with ADCIRC's codes
@@ -18,6 +36,8 @@ Gmsh 2.2 ASCII `.msh` format.
 - The direction of a ring decides its code: counterclockwise is coast,
   clockwise is island. A ring that touches itself at a single node gets one
   code, from the sign of its whole area.
+- `admesh.mesh_boundaries(nodes, elements)` gives the same rings and codes for any
+  triangle mesh.
 - No open ocean is written. To add one, split the coast ring into an open
   segment (`is_open=True`) and a land segment with code 0 that starts and ends
   at the ends of the ocean.
@@ -39,22 +59,11 @@ boundaries or weirs:
 
 ```python
 import dataclasses
-import numpy as np
 import admesh
 
-def signed_area(points):
-    x, y = (points - points[0]).T
-    return 0.5 * (x @ np.roll(y, -1) - y @ np.roll(x, -1))
-
 mesh = admesh.read_fort14("old.14")
-rings = []
-for segment in mesh.boundaries:
-    ids = segment.node_ids
-    code = 0 if signed_area(mesh.nodes[ids]) > 0 else 1  # counterclockwise is coast
-    if ids[0] != ids[-1]:
-        ids = np.append(ids, ids[0])
-    rings.append(admesh.BoundarySegment(node_ids=ids, bc_type=code, is_open=False))
-dataclasses.replace(mesh, boundaries=tuple(rings)).to_fort14("new.14")
+rings = admesh.mesh_boundaries(mesh.nodes, mesh.elements)
+dataclasses.replace(mesh, boundaries=rings).to_fort14("new.14")
 ```
 
 Your own code may need a change too. If it joins the last node of a segment to

@@ -299,6 +299,8 @@ def load_domain_from_fort14(path: str | Path) -> Domain:
 
     Extracts the outer boundary polygon from a fort.14 mesh. Uses mesh
     node coordinates to compute bbox and boundary vertices as fixed points.
+    The depths of the file become ``Domain.bathymetry``, so a mesh generated
+    from the domain has them too.
 
     Parameters
     ----------
@@ -316,6 +318,7 @@ def load_domain_from_fort14(path: str | Path) -> Domain:
         If the file has weir, pipe or periodic boundary data. A domain cannot
         hold it, so a mesh generated from the domain lacks it.
     """
+    from admesh._depth import mesh_interpolator
     from admesh.api import _warn_land_data_lost
     from admesh.fort14 import read_fort14
 
@@ -332,7 +335,12 @@ def load_domain_from_fort14(path: str | Path) -> Domain:
     if rings and len(rings[0]) > 0:
         fixed_points = np.array(rings[0][[0, len(rings[0]) // 2, -1]], dtype=np.float64)
 
-    return _domain_from_polygon(rings, pfix=fixed_points)
+    domain = _domain_from_polygon(rings, pfix=fixed_points)
+    if mesh.bathymetry is None:
+        return domain
+    return dataclasses.replace(
+        domain, bathymetry=mesh_interpolator(mesh.nodes, mesh.elements, mesh.bathymetry)
+    )
 
 
 def load_domain_from_json(path: str | Path) -> Domain:

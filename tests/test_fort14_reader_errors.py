@@ -38,3 +38,27 @@ def test_malformed_fort14_raises_parse_error(fixture: pathlib.Path):
     assert err.expected, f"{fixture.name}: expected not populated"
     # `actual` may be empty for EOF errors — but the attribute must exist.
     assert hasattr(err, "actual")
+
+
+_GOOD = ["grid", "1 3", "1 0.0 0.0 1.0", "2 1.0 0.0 1.0", "3 0.0 1.0 1.0", "1 3 1 2 3", "0", "0", "0", "0"]
+
+
+@pytest.mark.parametrize(
+    "line, text, expected, actual",
+    [
+        (3, "1 nan 0.0 1.0", "finite x", "nan"),
+        (4, "2 1.0 -inf 1.0", "finite y", "-inf"),
+        (5, "3 0.0 1D999 1.0", "finite y", "1D999"),
+        (6, "1 3 1 2 2", "three different vertex ids", "1 2 2"),
+    ],
+)
+def test_unusable_numbers_name_their_line(tmp_path, line: int, text: str, expected: str, actual: str):
+    """These files loaded and failed much later, with an error about something else."""
+    path = tmp_path / "grid.14"
+    path.write_text("\n".join(_GOOD) + "\n")
+    assert read_fort14(path).n_elements == 1
+
+    path.write_text("\n".join([*_GOOD[: line - 1], text, *_GOOD[line:]]) + "\n")
+    with pytest.raises(Fort14ParseError) as exc_info:
+        read_fort14(path)
+    assert (exc_info.value.line_no, exc_info.value.expected, exc_info.value.actual) == (line, expected, actual)

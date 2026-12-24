@@ -7,9 +7,13 @@ role fort.14's IBTYPE codes play for boundary labelling.
 Conventions, confined to this I/O boundary:
 
 - 1-based Gmsh node IDs ↔ 0-based :class:`~admesh.api.Mesh` indices.
-- Node ``z`` carries :class:`~admesh.api.Mesh` bathymetry (elevation,
-  positive-up); a mesh with no bathymetry writes ``z = 0`` and reads
-  back ``bathymetry=None``.
+- Node ``z`` is the depth, positive down, as in ADCIRC's fort.14 and in the
+  ``.msh`` files of CHILmesh. :class:`~admesh.api.Mesh` keeps elevation,
+  positive up, so the sign changes on the way in and out. A mesh with no
+  bathymetry writes ``z = 0`` and reads back ``bathymetry=None``.
+- ADMESH 1.2.0 and earlier wrote elevation, the opposite sign. Files with depth
+  say so in a ``$Comments`` section, which Gmsh and other readers skip.
+  :func:`read_msh` warns about a file with ``z`` values and without that line.
 - Each boundary segment becomes its own dim-1 physical group named
   ``<label>_<segindex>`` so order and per-segment identity round-trip.
   ``<label>`` maps to an ADCIRC code via :data:`LABEL_TO_BC`: ``land`` is
@@ -41,6 +45,8 @@ output.
 
 from __future__ import annotations
 
+import dataclasses
+import math
 import os
 import warnings
 from collections import Counter
@@ -48,7 +54,7 @@ from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import BoundarySegment, Mesh, _warn_land_data_lost
+from admesh.api import BoundarySegment, Mesh, _check_node_ids, _warn_land_data_lost, _warn_missing_depth
 from admesh.boundary_types import BoundaryType
 from admesh.fort14 import _open_text
 
@@ -167,17 +173,29 @@ def _label_to_bc(label: str) -> tuple["BoundaryType | int", bool]:
     raise ValueError(f"unrecognized boundary physical-group label: {label!r}")
 
 
-def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
+#: Line that says which sign ``z`` has in a file.
+_DEPTH_MARK = "ADMESH: node z is depth, positive down (ADCIRC sign)"
+
+
+def read_msh(
+    path: "str | os.PathLike[str] | TextIO | BinaryIO", *, z: str | None = None
+) -> Mesh:
     """Read a Gmsh ASCII v2.2 ``.msh`` file into a :class:`Mesh`.
 
     Triangles become ``Mesh.elements`` (0-based); dim-1 physical groups
-    become ordered :class:`BoundarySegment` records; node ``z`` becomes
-    ``bathymetry`` when any value is non-zero.
+    become ordered :class:`BoundarySegment` records. Node ``z`` is read as depth,
+    positive down, and becomes ``bathymetry`` (positive up) when any value is
+    non-zero.
 
     Parameters
     ----------
     path : str | os.PathLike[str] | TextIO | BinaryIO
         Source ``.msh`` file path, or an already-open text or binary stream.
+    z : {"depth", "elevation"}, optional
+        What the third node coordinate holds in a file that does not say so:
+        ``"depth"`` is positive down, ``"elevation"`` positive up. Files
+        written by ADMESH 1.2.0 and earlier hold elevation. By default it is
+        read as depth, with a ``UserWarning``.
 
     Returns
     -------
@@ -196,7 +214,11 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
     UserWarning
         If cells other than 3-node triangles, 2-node lines and points were
         skipped. The message gives the count per cell type.
+        Also if node ``z`` is not zero everywhere, the file does not say which
+        sign it has, and the argument ``z`` is not given.
     """
+    if z not in (None, "depth", "elevation"):
+        raise ValueError(f'read_msh: z must be "depth" or "elevation", got {z!r}')
     lines, handle = _open_text(path)
     cursor = _Cursor(lines)
     try:
@@ -207,7 +229,7 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
         # physical tag -> ordered list of (a, b) 0-based line endpoints
         lines_by_tag: dict[int, list[tuple[int, int]]] = {}
         skipped: Counter[int] = Counter()
-        saw_nodes = False
+        saw_nodes = marked = False
 
         while True:
             try:
@@ -217,7 +239,11 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
             line = line.strip()
             if not line:
                 continue
-            if line == "$MeshFormat":
+            if line == "$Comments":
+                while line != "$EndComments":
+                    line = cursor.next_line("$EndComments").strip()
+                    marked |= line == _DEPTH_MARK
+            elif line == "$MeshFormat":
                 hdr = cursor.next_line("version_number file_type data_size").split()
                 if not hdr or not hdr[0].startswith("2"):
                     raise cursor.fail("ASCII format 2.x header", " ".join(hdr))
@@ -241,11 +267,9 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                     if len(p) < 4:
                         raise cursor.fail("id x y z", " ".join(p))
                     nid = _parse_int(p[0], cursor)
-                    coords[nid] = (
-                        _parse_float(p[1], cursor),
-                        _parse_float(p[2], cursor),
-                        _parse_float(p[3], cursor),
-                    )
+                    coords[nid] = tuple(_parse_float(v, cursor) for v in p[1:4])
+                    if not all(map(math.isfinite, coords[nid][:2])):
+                        raise cursor.fail("finite x and y", " ".join(p))
                 _expect_end(cursor, "$EndNodes")
             elif line == "$Elements":
                 n = _parse_int(cursor.next_line("element count"), cursor)
@@ -293,7 +317,21 @@ def read_msh(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                 stacklevel=2,
             )
 
-        return _assemble_mesh(coords, tris, lines_by_tag, names, cursor)
+        mesh = _assemble_mesh(coords, tris, lines_by_tag, names, cursor)
+        assert mesh.bathymetry is not None
+        if not (marked or mesh.bathymetry.any()):
+            return dataclasses.replace(mesh, bathymetry=None)
+        if not marked and z is None:
+            warnings.warn(
+                "read_msh: this file does not say whether node z is depth or elevation; "
+                "it is read as depth, positive down. Files written by ADMESH 1.2.0 and "
+                "earlier hold elevation: read them with read_msh(path, z=\"elevation\"). "
+                "Pass z=\"depth\" to silence this warning.",
+                UserWarning,
+                stacklevel=2,
+            )
+        sign = 1.0 if z == "elevation" and not marked else -1.0
+        return dataclasses.replace(mesh, bathymetry=sign * mesh.bathymetry + 0.0)
     finally:
         handle.close()
 
@@ -376,12 +414,11 @@ def _assemble_mesh(coords, tris, lines_by_tag, names, cursor) -> Mesh:
                 )
             )
 
-    bathymetry = z if np.any(z != 0.0) else None
     return Mesh(
         nodes=nodes,
         elements=elements,
         boundaries=tuple(boundaries),
-        bathymetry=bathymetry,
+        bathymetry=z,  # as in the file; read_msh gives it its sign
     )
 
 
@@ -421,13 +458,13 @@ def write_msh(
     mesh: Mesh,
     path: "str | os.PathLike[str] | TextIO",
     *,
-    precision: int = 6,
+    precision: int = 10,
 ) -> None:
     """Serialize ``mesh`` to Gmsh ASCII v2.2.
 
     Emits a dim-2 ``domain`` physical group for the triangles and one
     dim-1 group per boundary segment (``<label>_<index>``). Node ``z``
-    carries bathymetry/elevation (``0`` when unset).
+    carries the depth, positive down (``0`` when unset).
 
     Parameters
     ----------
@@ -438,7 +475,8 @@ def write_msh(
         Destination file path, or an already-open text stream (written to in
         place and left open by the caller).
     precision : int, optional
-        Number of decimal places for emitted coordinates (default ``6``).
+        Number of decimal places for emitted coordinates (default ``10``, which is
+        about 0.01 mm in degrees).
         Must be ``>= 1``.
 
     Returns
@@ -449,7 +487,7 @@ def write_msh(
     Raises
     ------
     ValueError
-        If ``precision < 1``.
+        If ``precision < 1``, or if the mesh names a node it does not have.
 
     Warns
     -----
@@ -459,7 +497,9 @@ def write_msh(
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")
+    _check_node_ids(mesh, "write_msh")
     _warn_land_data_lost(mesh, "write_msh", "The .msh file")
+    _warn_missing_depth(mesh.bathymetry, "write_msh")
 
     bathy = (
         mesh.bathymetry
@@ -489,6 +529,8 @@ def write_msh(
 
     try:
         out.write("$MeshFormat\n2.2 0 8\n$EndMeshFormat\n")
+        if mesh.bathymetry is not None:
+            out.write(f"$Comments\n{_DEPTH_MARK}\n$EndComments\n")
 
         out.write("$PhysicalNames\n")
         out.write(f"{len(phys)}\n")
@@ -504,7 +546,7 @@ def write_msh(
                     i + 1,
                     float(mesh.nodes[i, 0]),
                     float(mesh.nodes[i, 1]),
-                    float(bathy[i]),
+                    0.0 - float(bathy[i]),  # elevation → depth
                 )
                 + "\n"
             )

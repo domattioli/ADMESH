@@ -117,10 +117,10 @@ def test_a_ring_that_touches_itself_gets_one_code_from_its_whole_area() -> None:
         areas = [_signed_area(mesh.nodes[seg.node_ids[:-1]]) for seg in mesh.boundaries]
         return list(zip(_codes(mesh), areas))
 
-    # The walk passes the shared node on its way: one ring, an island as a whole.
+    # One ring, an island as a whole, whether the walk passes the shared node on
+    # its way or starts there.
     assert rings(np.append(others, pinch)) == [(0, 9.0), (1, -0.75)]
-    # The walk starts at the shared node: two rings, each with its own code.
-    assert rings(np.insert(others, 0, pinch)) == [(0, 9.0), (1, -1.0), (0, 0.25)]
+    assert rings(np.insert(others, 0, pinch)) == [(0, 9.0), (1, -0.75)]
 
 
 @pytest.mark.parametrize("boundary", ["fixed", "free"])
@@ -182,7 +182,7 @@ def test_printed_mesh_tells_the_coast_from_open_ocean() -> None:
 
     words = [line.split() for line in lines if line.startswith("    [")]
     assert [w[:3] for w in words] == [
-        ["[0]", "OPEN", "code=0"], ["[1]", "LAND", "code=0"], ["[2]", "MAINLAND", "code=1"],
+        ["[0]", "OPEN", "code=0"], ["[1]", "LAND", "code=0"], ["[2]", "ISLAND", "code=1"],
     ]
 
 
@@ -374,6 +374,64 @@ def test_the_converter_in_the_docs_gives_the_new_file(tmp_path, monkeypatch) -> 
     assert Path("new.14").read_bytes() == Path("want.14").read_bytes()
 
 
+PINCHED = {  # one character per cell, "#" is water
+    "two parts share a corner": (["#.", ".#"], [0]),
+    "two holes share a corner": (["####", "##.#", "#.##", "####"], [0, 1, 1]),
+    "a part in a hole touches its rim": (["#####", "##..#", "#.#.#", "#...#", "#####"], [0, 1]),
+    "a hole touches the coast": (["###.", "##.#", "####"], [0, 1]),
+}
+
+
+@pytest.mark.parametrize("shape", PINCHED)
+def test_codes_do_not_depend_on_the_numbering_of_the_nodes(shape) -> None:
+    rows, codes = PINCHED[shape]
+    mesh = _grid_mesh([
+        (float(x), float(y), 1.0)
+        for y, row in enumerate(reversed(rows)) for x, cell in enumerate(row) if cell == "#"
+    ])
+    rng = np.random.default_rng(0)
+    seen = set()
+    for _ in range(200):
+        shuffled = _in_node_order(mesh, rng.permutation(mesh.n_nodes))
+        rings = admesh.mesh_boundaries(shuffled.nodes, shuffled.elements)
+        assert _codes(dataclasses.replace(shuffled, boundaries=rings)) == codes
+        seen.add(frozenset(
+            (*shuffled.nodes[a], *shuffled.nodes[b], int(ring.bc_type), len(ring.node_ids))
+            for ring in rings for a, b in pairwise(ring.node_ids)
+        ))
+    assert len(seen) == 1
+
+
+def test_mesh_boundaries_labels_a_mesh_as_triangulate_does() -> None:
+    mesh = _bay()
+    flipped = mesh.elements.copy()
+    flipped[::2] = flipped[::2, ::-1]  # half of the triangles turn the other way
+
+    for elements in (mesh.elements, flipped, mesh.elements.tolist()):
+        rings = admesh.mesh_boundaries(mesh.nodes, elements)
+        assert dataclasses.replace(mesh, boundaries=rings).equals(mesh)
+
+
+def test_mesh_boundaries_refuses_triangles_on_top_of_each_other() -> None:
+    mesh = _bay()
+    for twice in (mesh.elements[0], mesh.elements[0][::-1], np.roll(mesh.elements[-1], 1)):
+        with pytest.raises(ValueError, match="listed twice"):
+            admesh.mesh_boundaries(mesh.nodes, np.vstack([mesh.elements, twice]))
+    alone = np.array([[0, 1, 2], [1, 2, 0]])
+    with pytest.raises(ValueError, match="listed twice"):
+        admesh.mesh_boundaries(np.array([[0, 0], [1, 0], [0, 1.0]]), alone)
+    fan = np.array([[0, 1, 2], [0, 1, 3], [0, 1, 4]])
+    with pytest.raises(ValueError, match="more than two triangles share an edge"):
+        admesh.mesh_boundaries(np.array([[0, 0], [1, 0], [0, 1], [0, 2], [0, -1.0]]), fan)
+    with pytest.raises(ValueError, match="names a node twice"):
+        admesh.mesh_boundaries(np.array([[0, 0], [1, 0.0]]), np.array([[0, 0, 1]]))
+    # Each edge has one or two triangles here, but they do not lie side by side.
+    nodes = np.array([[3, 4], [3, 1], [2, 4], [2, 4], [2, 1], [3, 0.0]])
+    with pytest.raises(ValueError, match="on top of each other"):
+        admesh.mesh_boundaries(nodes, np.array([[1, 5, 2], [5, 3, 1]]))
+    assert admesh.mesh_boundaries(np.empty((0, 2)), np.empty((0, 3), dtype=int)) == ()
+
+
 def test_published_file_with_weirs_keeps_its_codes_and_nodes() -> None:
     source = Path(__file__).parent / "fixtures/fort14/adcirc_examples/wetting_and_drying_test.14"
     mesh, text = admesh.read_fort14(source), io.StringIO()
@@ -381,3 +439,12 @@ def test_published_file_with_weirs_keeps_its_codes_and_nodes() -> None:
 
     assert admesh.read_fort14(io.StringIO(text.getvalue())).equals(mesh, atol=1e-5)
     assert {int(seg.bc_type) for seg in mesh.boundaries if not seg.is_open} == {0, 3, 24}
+
+
+def test_rings_of_a_source_mesh_have_the_codes_too() -> None:
+    mesh = _bay()
+    rings = Domain.from_mesh(mesh).bc_segments
+
+    assert [int(ring.bc_type) for ring in rings] == [0, 1]
+    # They stay open: each node once.
+    assert all(len(np.unique(ring.node_ids)) == ring.node_ids.size for ring in rings)
