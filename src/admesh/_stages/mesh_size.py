@@ -10,8 +10,9 @@ The C routine solves (to steady state) the upwind iteration
 over cells where ``D[i,j] <= 4 * hmin``, with ``|grad h|`` computed from
 one-sided upwind differences of the current ``h_t``. ``D`` is the signed
 distance, negative inside, so this covers the whole domain and a band
-around it, except the outermost cells of the grid. The iteration terminates when the L1 residual falls below
-``tol = 1e-5`` (MATLAB ``10e-6`` == 1e-5).
+around it, except the outermost cells of the grid. The iteration
+terminates when the L1 residual falls below ``tol = 1e-5`` (MATLAB
+``10e-6`` == 1e-5).
 
 Parameter mapping (mex signature vs. Python):
 

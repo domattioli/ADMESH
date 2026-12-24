@@ -1,6 +1,10 @@
 # Differences between the Python port and the MATLAB source
 
-Checked on 2026-12-24 against `development` at 676dcb2. This report changes no code.
+Checked on 2026-12-24 against `development` at 676dcb2. Line numbers refer to that commit.
+
+**Update, 2026-12-24.** Sections 1, 2a and 4b are fixed. "Python" in those sections, and in the table of narrow
+channels in 4c, means the code before the fixes. `docs/PORTING_NOTES.md` has an entry for each fix and for
+each difference that stays, with new numbers for the narrow channels.
 
 **How it was checked.** Neither MATLAB nor Octave is available here. Each MATLAB formula was
 transcribed into a scratch script and run on the same input as the Python function. Results marked
