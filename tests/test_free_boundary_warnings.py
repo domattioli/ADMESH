@@ -28,7 +28,7 @@ def slit(width: float) -> list[tuple[float, float]]:
     return [(0, 0), (2, 0), (2, 1), (1 + width, 1), (1 + width, 0.3), (1, 0.3), (1, 1), (0, 1)]
 
 
-@pytest.mark.parametrize("width, h_max", [(0.002, 0.08), (0.002, 0.3), (0.01, 0.16), (0.01, 0.6), (0.05, 0.3)])
+@pytest.mark.parametrize("width, h_max", [(0.002, 0.08), (0.002, 0.3), (0.002, 0.6), (0.01, 0.16), (0.01, 0.6), (0.05, 0.3)])
 def test_triangles_across_a_thin_wall_warn(width: float, h_max: float) -> None:
     domain = Domain.from_polygon(slit(width))
     (message,) = messages(domain, h_max=h_max, boundary="free")
@@ -111,3 +111,9 @@ def test_the_exact_area_is_used_for_an_outline_with_holes_only(rings, area) -> N
 
     got = _polygon_area([np.array(ring, dtype=float) for ring in rings])
     assert got == (None if area is None else pytest.approx(area))
+
+
+def test_a_coarse_circle_of_chords_stays_silent() -> None:
+    a = np.linspace(0, 2 * np.pi, 200, endpoint=False)
+    disk = Domain.from_polygon(np.column_stack([np.cos(a), np.sin(a)]))
+    assert messages(disk, h_max=0.7, boundary="free") == []  # covers 83 %

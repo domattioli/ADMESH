@@ -427,10 +427,14 @@ def test_free_boundary_with_a_fine_size_field_far_from_the_origin() -> None:
 @pytest.mark.parametrize("boundary", ["fixed", "free"])
 def test_an_error_in_the_callers_size_field_is_not_taken_for_a_coarse_size(boundary) -> None:
     """Its text is the same as when no node falls inside the domain."""
+    iterations = []
+
     def broken(p):
-        strip = p[(p[:, 0] > 0.4) & (p[:, 0] < 0.4005)]
-        return np.full(len(p), max(0.05, 0.0 * strip[:, 0].min()))
+        some = p[:0] if iterations else p  # empty once the solver runs
+        return np.full(len(p), max(0.05, 0.0 * some[:, 0].min()))
 
     domain = admesh.Domain.from_polygon([(0, 0), (1, 0), (1, 1), (0, 1)])
     with pytest.raises(ValueError, match="zero-size array"):
-        admesh.triangulate(domain, h_max=0.05, size_field=broken, boundary=boundary)
+        admesh.triangulate(domain, h_max=0.05, size_field=broken, boundary=boundary,
+                           on_iter=lambda k, p, t: iterations.append(k))
+    assert iterations
