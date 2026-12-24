@@ -10,19 +10,17 @@ skips work whose result is already known:
   The solver only compares such a value with ``0`` or ``-geps``, and a distance
   changes by at most the length of the step, so an earlier value near the point
   is enough to know the answer (only for polygon domains, see :func:`_is_exact`);
-* bars are collected and sorted per node instead of through ``np.unique``, and
-  the force step runs in Numba (:mod:`admesh._accel.distmesh_force`).
+* bars are deduplicated with one sort, and forces are summed with
+  ``np.bincount``, which adds in the same order as ``np.add.at``.
 
 The locked port stays the reference: ``tests/test_accel_distmesh2d.py`` compares
-the two. Importing this module needs Numba; callers fall back to the port.
+the two. This module is plain NumPy on purpose, so it compiles nothing.
 """
 from __future__ import annotations
 
 import numpy as np
-from numba import njit
 from scipy.spatial import cKDTree
 
-from admesh._accel import distmesh_force
 from admesh._fast_sdf import fast_sdf
 from admesh._stages import distmesh as _dm
 
@@ -39,122 +37,35 @@ def _is_exact(fd):
     return getattr(fd, "__code__", None) is _FAST_SDF_CODE
 
 
-@njit(cache=True)
-def _undecided_nodes(p, seen, depth, settled, limit):
-    """Rows of ``p`` whose signed distance has to be evaluated.
-
-    ``depth[i]`` is the signed distance at ``seen[i]``.
-    """
-    rows = np.empty(p.shape[0], np.int64)
-    m = 0
-    for i in range(p.shape[0]):
-        if i < settled.shape[0] and settled[i]:
-            continue
-        if depth[i] + np.hypot(p[i, 0] - seen[i, 0], p[i, 1] - seen[i, 1]) < limit:
-            continue
-        rows[m] = i
-        m += 1
-    return rows[:m].copy()
+def _length(v):
+    return np.sqrt(v[..., 0] ** 2 + v[..., 1] ** 2)
 
 
-@njit(cache=True)
-def _undecided_triangles(cen, t, seen, depth, limit):
-    """Rows of ``cen`` that no corner of the triangle proves to be inside."""
-    rows = np.empty(t.shape[0], np.int64)
-    m = 0
-    for i in range(t.shape[0]):
-        for j in t[i]:
-            if depth[j] + np.hypot(cen[i, 0] - seen[j, 0], cen[i, 1] - seen[j, 1]) < limit:
-                break
-        else:
-            rows[m] = i
-            m += 1
-    return rows[:m].copy()
-
-
-@njit(cache=True)
-def _filter_sort(t_all, keep):
-    """``np.sort(t_all[keep], axis=1)``."""
-    out = np.empty((np.count_nonzero(keep), 3), np.int64)
-    m = 0
-    for i in range(t_all.shape[0]):
-        if keep[i]:
-            a, b, c = t_all[i]
-            if a > b:
-                a, b = b, a
-            if b > c:
-                b, c = c, b
-            if a > b:
-                a, b = b, a
-            out[m, 0], out[m, 1], out[m, 2] = a, b, c
-            m += 1
-    return out
-
-
-@njit(cache=True)
 def _unique_bars(t, n):
     """Same rows in the same order as ``_stages.distmesh._unique_bars``."""
-    start = np.zeros(n + 1, np.int64)
-    for a, b, _c in t:
-        start[a + 1] += 2
-        start[b + 1] += 1
-    for i in range(n):
-        start[i + 1] += start[i]
-    fill = start[:-1].copy()
-    other = np.empty(start[n], np.int64)
-    for a, b, c in t:
-        other[fill[a]] = b
-        other[fill[a] + 1] = c
-        other[fill[b]] = c
-        fill[a] += 2
-        fill[b] += 1
-    bars = np.empty((start[n], 2), np.int64)
-    m = 0
-    for a in range(n):
-        lo, hi = start[a], start[a + 1]
-        for i in range(lo + 1, hi):  # insertion sort: a node has few bars
-            v = other[i]
-            j = i - 1
-            while j >= lo and other[j] > v:
-                other[j + 1] = other[j]
-                j -= 1
-            other[j + 1] = v
-        for i in range(lo, hi):
-            if i == lo or other[i] != other[i - 1]:
-                bars[m, 0], bars[m, 1] = a, other[i]
-                m += 1
-    return bars[:m].copy()
+    a, b, c = t.astype(np.int64).T
+    key = np.concatenate([a * n + b, a * n + c, b * n + c])
+    key.sort()
+    first = np.ones(len(key), dtype=bool)
+    first[1:] = key[1:] != key[:-1]
+    return np.column_stack(np.divmod(key[first], n))
 
 
-@njit(cache=True)
-def _centroids(p, t):
-    out = np.empty((t.shape[0], 2))
-    for i in range(t.shape[0]):
-        a, b, c = t[i]
-        out[i, 0] = (p[a, 0] + p[b, 0] + p[c, 0]) / 3.0
-        out[i, 1] = (p[a, 1] + p[b, 1] + p[c, 1]) / 3.0
-    return out
-
-
-@njit(cache=True)
-def _midpoints(p, bars):
-    out = np.empty((bars.shape[0], 2))
-    for i in range(bars.shape[0]):
-        a, b = bars[i]
-        out[i, 0] = (p[a, 0] + p[b, 0]) / 2.0
-        out[i, 1] = (p[a, 1] + p[b, 1]) / 2.0
-    return out
-
-
-@njit(cache=True)
-def _max_move(p, q, first):
-    """Largest distance between matching rows of ``p`` and ``q`` from ``first`` on."""
-    best = 0.0
-    for i in range(first, p.shape[0]):
-        dx = p[i, 0] - q[i, 0]
-        dy = p[i, 1] - q[i, 1]
-        best = max(best, dx * dx + dy * dy)
-    return np.sqrt(best)
+def _force_step(p, bars, hbars, Fscale, deltat, nfix):
+    """Same result as the inline NumPy step of the port, bit for bit."""
+    n = len(p)
+    barvec = p[bars[:, 0]] - p[bars[:, 1]]
+    L = _length(barvec)
+    L0 = hbars * Fscale * np.sqrt((L ** 2).sum() / (hbars ** 2).sum())
+    F = np.maximum(L0 - L, 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        Fvec = np.where(L[:, None] > 0, (F / L)[:, None] * barvec, 0.0)
+    ends = np.concatenate([bars[:, 0], bars[:, 1]])
+    p_new = p.copy()
+    for axis in (0, 1):
+        f = np.concatenate([Fvec[:, axis], -Fvec[:, axis]])
+        p_new[nfix:, axis] += deltat * np.bincount(ends, f, minlength=n)[nfix:]
+    return p_new
 
 
 def _add_fixed_points(p, pfix, geps):
@@ -200,39 +111,40 @@ def distmesh2d(
     limit = -2.0 * geps  # further inside than any threshold below
     seen = p.copy()
     depth = np.full(n, np.inf)
-    settled = np.zeros(nfix, dtype=bool)  # pinned nodes that the projection leaves alone
-    everything = np.arange(n)
+    settled = np.zeros(n, dtype=bool)  # pinned nodes that the projection leaves alone
 
-    step = _dm._cpp_distmesh_step if _dm._HAS_CPP else distmesh_force.distmesh2d_step
+    step = _dm._cpp_distmesh_step if _dm._HAS_CPP else _force_step
     pold = None
     t = np.empty((0, 3), dtype=np.int64)
     bars = np.empty((0, 2), dtype=np.int64)
     for k in range(niter):
-        if pold is None or _max_move(p, pold, 0) / h0 > ttol:
+        if pold is None or _length(p - pold).max() / h0 > ttol:
             pold = p.copy()
-            t_all = _dm._delaunay(p).astype(np.int64)
-            cen = _centroids(p, t_all)
+            t_all = _dm._delaunay(p)
+            cen = (p[t_all[:, 0]] + p[t_all[:, 1]] + p[t_all[:, 2]]) / 3.0
             if exact:
-                rows = _undecided_triangles(cen, t_all, seen, depth, limit)
-                keep = np.ones(len(cen), dtype=bool)
-                keep[rows] = fd(cen[rows]) < -geps
+                inside = depth[t_all] + _length(cen[:, None] - seen[t_all]) < limit
+                keep = inside.any(axis=1)  # one corner is enough proof
+                keep[~keep] = fd(cen[~keep]) < -geps
             else:
                 keep = fd(cen) < -geps
-            t = _filter_sort(t_all, keep)
+            t = np.sort(t_all[keep], axis=1)
             bars = _unique_bars(t, n)
         if bars.size == 0:
             break
 
-        hbars = fh(_midpoints(p, bars))
+        hbars = fh((p[bars[:, 0]] + p[bars[:, 1]]) / 2.0)
         p_new = step(p, bars, hbars, Fscale, deltat, nfix)
 
         # Project points that drifted outside back along the gradient of fd.
-        rows = _undecided_nodes(p_new, seen, depth, settled, limit) if exact else everything
+        rows = slice(None)
+        if exact:
+            known = settled | (depth + _length(p_new - seen) < limit)
+            rows = np.flatnonzero(~known)
         q = p_new[rows]
         d = fd(q)
         if exact:
-            seen[rows] = q
-            depth[rows] = d
+            seen[rows], depth[rows] = q, d
         outside = d > 0
         if outside.any():
             po = q[outside]
@@ -244,13 +156,14 @@ def distmesh2d(
             shift = np.zeros_like(po)
             shift[safe, 0] = d_o[safe] * dx[safe] / denom[safe]
             shift[safe, 1] = d_o[safe] * dy[safe] / denom[safe]
-            p_new[rows[outside]] = po - shift
+            q[outside] = po - shift
+            p_new[rows] = q
         if exact:
-            settled = (p_new[:nfix] == p[:nfix]).all(axis=1)
+            settled[:nfix] = (p_new[:nfix] == p[:nfix]).all(axis=1)
 
         if on_iter is not None:
             on_iter(k, p_new, t)
-        done = nfix < n and _max_move(p_new, p, nfix) / h0 < dptol
+        done = nfix < n and _length(p_new[nfix:] - p[nfix:]).max() / h0 < dptol
         p = p_new
         if done:
             break
