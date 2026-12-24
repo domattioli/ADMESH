@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -135,3 +136,25 @@ def test_memory_guard_counts_the_nodes_kept_not_the_lattice():
         m = admesh.triangulate(_domain_from_polygon([SQUARE]), h_max=0.1, max_iter=30,
                                size_field=spot, **KW)
     assert _edge_lengths(m)[0].min() < 0.004
+
+
+def test_fine_field_at_projected_coordinates():
+    """``h_max`` alone needs no local origin here, the smallest size does."""
+    origin = np.array([500_000.0, 9_500_000.0])
+    seen = []
+
+    def size(p):
+        seen.append(np.array(p))
+        d = p - origin - 500.0
+        return np.clip(0.8 + 0.2 * np.hypot(d[:, 0], d[:, 1]), 0.8, 200.0)
+
+    kw = {"h_max": 200.0, "max_iter": 200, **KW}
+    corner = origin + [[250.0, 250.0]]
+    domain = replace(_domain_from_polygon([1000.0 * SQUARE + origin]), pfix=corner)
+    m = admesh.triangulate(domain, size_field=size, on_iter=lambda k, p, t: seen.append(p), **kw)
+    assert (np.abs(np.vstack(seen) - origin - 500.0) < 1000.0).all()
+    assert tuple(corner[0]) in {tuple(x) for x in m.nodes.tolist()}
+    p = m.nodes[m.elements] - origin
+    u, v = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]
+    assert (0.5 * (u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])).sum() == pytest.approx(1e6, rel=1e-9)
+    assert m.quality.min() > 0.5

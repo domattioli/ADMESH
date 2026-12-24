@@ -1473,6 +1473,18 @@ def triangulate(
                 )
             h0 = _used
             fh = _at_least(fh, h0)
+            # The choice of a local origin above knew only ``h_max``.
+            if _origin is None:
+                _origin = _local_origin(port_domain.bbox, h0)
+                if _origin is not None:
+                    fh = _translated(fh, _origin)
+                    domain = _translate_domain(domain, _origin)
+                    port_domain = _translate_domain(port_domain, _origin)  # type: ignore[assignment]
+                    pfix = pfix - _origin if pfix.size else pfix
+                    if initial_points is not None:
+                        opts["initial_points"] = opts["initial_points"] - _origin
+                    if on_iter is not None:
+                        opts["on_iter"] = _translated_on_iter(on_iter, _origin)
 
     if background == "octree":
         from admesh.octree import octree_size_field
