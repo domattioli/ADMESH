@@ -48,17 +48,15 @@ def test_from_mesh_no_bathymetry_is_none():
 
 
 def test_from_mesh_bathymetry_populated():
-    """from_mesh extracts a NearestNDInterpolator when mesh carries bathymetry."""
-    from scipy.interpolate import NearestNDInterpolator
+    """from_mesh interpolates linearly in the triangles when the mesh carries bathymetry."""
     sq = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=float)
     nodes = np.vstack([sq, [[0.5, 0.5]]])
     elems = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]], dtype=np.int64)
     bathy = np.array([1.0, 2.0, 3.0, 4.0, 2.5])
     mesh = admesh.Mesh(nodes=nodes, elements=elems, bathymetry=bathy)
     dom = Domain.from_mesh(mesh)
-    assert isinstance(dom.bathymetry, NearestNDInterpolator)
-    q = dom.bathymetry(np.array([[0.5, 0.5]]))
-    assert np.isfinite(q).all()
+    q = dom.bathymetry(np.array([[0.5, 0.5], [1.0, 0.0], [0.5, 0.0], [0.5, 0.25]]))
+    np.testing.assert_allclose(q, [2.5, 2.0, 1.5, 2.0])
 
 
 # --- Step 3: triangulate() wires build_h (DEFERRED — see module docstring) --

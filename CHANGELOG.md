@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Check the depth sign of old `.msh` files
+- **`.msh` files now hold depth, positive down, like `fort.14`.** ADMESH 1.2.0 and earlier wrote elevation, the opposite sign, while CHILmesh reads and writes depth. So 10 m of water became 10 m of land when a file went from one tool to the other. `Mesh.bathymetry` keeps its meaning: elevation, positive up.
+  - What to do: read a `.msh` file with depths from ADMESH 1.2.0 or earlier with `read_msh(path, z="elevation")`. Without the argument, `read_msh` reads depth, and warns about a file that does not say its sign. New files say it in a `$Comments` section, which Gmsh and CHILmesh skip.
+
 ### Redo the boundary section of these files
 - `Domain.from_mesh(old_mesh)` followed by `triangulate()` could write the boundary node numbers of the OLD mesh into the new one. It happened when the new mesh had at least as many nodes as the highest old boundary number, usually when it was finer than the source. Meshes made from a registry name are included. 1.0.6, 1.1.0 and 1.2.0 have the fault; earlier releases were not checked. Nodes and triangles were right, the boundary section was not. Make such a mesh again with this version and write its `fort.14` or `.msh` file again.
 
@@ -20,8 +24,14 @@ All notable changes to this project will be documented in this file.
 - `read_fort14` raises `Fort14ParseError` for a coordinate that is NaN or infinite and for an element that names a node twice. A damaged count that asks for more than the memory gives the same error, not `MemoryError`. `read_msh` also refuses NaN and infinite x and y.
 - `write_fort14` and `write_msh` raise a `ValueError` for a mesh that names a node it does not have. They wrote a file that the readers refuse.
 - `read_msh` warns when it skips cells that are not 3-node triangles, 2-node lines or points, and raises `GmshParseError` when a file has surface cells but no 3-node triangle.
+- A mesh made from another mesh or from a `fort.14` file has the depths of its source, linear in each source triangle. They were lost: `fort.14` files of new meshes had depth 0 at every node without a word. `Domain.from_mesh(...).bathymetry` took the value of the nearest node before.
+- `write_fort14` warns when a mesh has no depth, because the file then has depth 0 at every node.
+- `write_fort14` and `write_msh` write 10 decimals instead of 6. In degrees, 6 decimals moved a node by up to 6 cm.
+- `simplify` also moves the boundary that the solver works with to the thinned rings. Meshes made with `simplify` change slightly.
 
 ### Added
+- `admesh.mesh_boundaries(nodes, elements)` returns the closed boundary rings of any triangle mesh with their ADCIRC codes: coast 0, island 1.
+- `admesh.viz.to_chilmesh` passes on depths and boundary segments. The `viz` extra accepts CHILmesh 2.
 - `Domain.from_polygon(rings)` builds a domain from coordinates in memory: the outline first, then one ring per island. It takes optional `pfix` and `bbox`.
 - `triangulate(gradation=...)` limits how fast element sizes grow. With `gradation=0.1` they change by at most 0.1 over a distance of 1. It acts on `size_field`, `user_contribs` and `medial_method`, and replaces the 0.2 that `channel_refine` and `background="octree"` use. On a box whose size jumps from 0.04 to 0.2, the minimum quality is 0.71 with `gradation=0.2` and 0.09 without. The default changes nothing.
 - `BalanceConfig(relax=True)` moves the nodes around a flipped edge, so more flips keep the quality: all 25 on `Block_O`, with the minimum still 0.59. Boundary nodes and `fixed_nodes` stay, and depths at moved nodes are interpolated. `triangulate(balance_valence=True)` applies it to the finished mesh. No edge flips back: each flip lowers the number of missing and surplus triangles, and the solver does not run afterwards.
@@ -52,6 +62,8 @@ These fixes change some meshes. Each one has a named cause below.
   - Set the environment variable `ADMESH_ACCEL=0` to run the reference solver loop instead.
 
 ### Fixed
+- The codes and the number of boundary rings no longer depend on the numbering of the nodes where rings touch at a single node.
+- `simplify` larger than an island no longer ends in an error about the element size.
 - `size_field` and `user_contribs` finer than `h_max` are honoured. Before, the elements were 1.5 to 2.9 times as large as asked for. `h_min` alone no longer refines only the boundary. `medial_method` without `h_max` works in any unit. Invalid sizes (NaN, infinite, zero or negative) are replaced with a warning. If the smallest size needs too much memory, a larger one is used and a warning names both.
 - `build_h` follows the MATLAB driver in three points where the port differed. Mesh quality mostly improves; how much depends on the shape and on the terms used.
   - It pads its background grid by `hmax` on every side. Before, points at the edge of the box could get the size `hmax` next to a fine region. With all three fixes and medial sizing, the minimum quality of the L, dumbbell, funnel and square test meshes went from 0.08-0.33 to 0.61-0.81. With curvature sizing as well, a T shape went from 0.20-0.40 to 0.22-0.43 and an ellipse from 0.19-0.58 to 0.44-0.61. A grid spacing far below `hmax` needs more memory than before.
