@@ -411,8 +411,9 @@ class Domain:
         Optional pre-labeled boundary metadata that flows through to
         the output mesh.
     bathymetry
-        Optional callable for bathymetric elevation sampling;
-        used by the default size-field stack.
+        Optional callable ``points (N, 2) -> elevation (N,)``, positive up.
+        :func:`triangulate` evaluates it at the nodes of the new mesh.
+        Domains made from a mesh or a fort.14 file carry the depth of that mesh.
     holes
         Optional tuple of ``(M, 2)`` inner (island) boundary rings. Used by
         ``triangulate(boundary="fixed")`` to relax and pin each hole ring
@@ -566,12 +567,9 @@ class Domain:
             return np.where(inside, -dist, dist)
 
         if getattr(mesh, "bathymetry", None) is not None:
-            from scipy.interpolate import NearestNDInterpolator
-            bathy_interp = NearestNDInterpolator(
-                mesh.nodes,
-                mesh.bathymetry,
-                rescale=False,
-            )
+            from admesh._depth import mesh_interpolator
+
+            bathy_interp = mesh_interpolator(mesh.nodes, mesh.elements, mesh.bathymetry)
         else:
             bathy_interp = None
 
@@ -706,7 +704,8 @@ def _derive_boundary_segments(
     A boundary edge is one that appears in exactly one triangle. This
     function chains adjacent boundary edges into closed rings, then wraps
     each ring as a :class:`BoundarySegment` with the supplied default BC
-    type (caller can relabel afterward).
+    type (caller can relabel afterward). A ring follows the edge of one
+    region outside the mesh, so it may pass a pinch node several times.
     """
     # Collect undirected edges with multiplicity.
     edges: dict[tuple[int, int], int] = {}
@@ -770,23 +769,29 @@ def _derive_boundary_segments(
         for first_step in list(next_nodes.get(start, [])):
             if (start, first_step) in used_edges:
                 continue
+            first = (start, first_step)
             ring = [start]
-            prev, cur = start, first_step
-            used_edges.add((start, first_step))
+            prev, cur = first
+            used_edges.add(first)
+            closed = False
             # Every step uses up one boundary edge, so the walk ends. A ring can
-            # have more edges than nodes: it may pass a pinch node repeatedly.
-            while cur != start:
-                ring.append(cur)
+            # have more edges than nodes: it may pass a pinch node repeatedly,
+            # also the one it starts from. It is closed when its first edge comes
+            # up again; stopping at the first node made the rings depend on the
+            # numbering of the nodes.
+            while True:
                 candidates = [
                     v for v in next_nodes.get(cur, [])
-                    if (cur, v) not in used_edges
+                    if (cur, v) not in used_edges or (cur, v) == first
                 ]
                 nxt = _pick_next(cur, prev, candidates)
-                if nxt is None:
+                closed = (cur, nxt) == first
+                if nxt is None or closed:
                     break
+                ring.append(cur)
                 used_edges.add((cur, nxt))
                 prev, cur = cur, nxt
-            if cur == start and len(ring) >= 3:
+            if closed and len(ring) >= 3:
                 rings.append(ring)
                 visited.update(ring)
 
@@ -808,6 +813,39 @@ def _derive_boundary_segments(
 def _ring_code(points: np.ndarray) -> BoundaryType:
     """Code of a closed boundary ring with the mesh to its left: coast 0, island 1."""
     return BoundaryType(0 if _signed_area(points) > 0.0 else 1)
+
+
+def mesh_boundaries(nodes: np.ndarray, elements: np.ndarray) -> tuple[BoundarySegment, ...]:
+    """Return the closed boundary rings of a triangle mesh with their ADCIRC codes.
+
+    The outline of each separate part is an outer coast (code 0), and each hole
+    an island (code 1). Every ring repeats its first node as its last node.
+    :func:`triangulate` labels its meshes the same way.
+
+    There is one ring for each region outside the mesh. So parts that touch at a
+    single node share one coast, which passes that node twice, and a part inside
+    a hole that touches the rim of the hole belongs to that island. A hole that
+    touches the coast at a single node stays an island. The numbering of the
+    nodes has no influence on the codes.
+
+    Parameters
+    ----------
+    nodes : ndarray
+        ``(N, 2)`` node coordinates.
+    elements : ndarray
+        ``(M, 3)`` node ids of the triangles, 0-based. They may turn either way.
+
+    Returns
+    -------
+    tuple[BoundarySegment, ...]
+        One segment per ring, the largest first.
+    """
+    from admesh.loaders import _counterclockwise
+
+    mesh = _counterclockwise(
+        Mesh(nodes=np.asarray(nodes, dtype=np.float64), elements=np.asarray(elements, dtype=np.int64))
+    )
+    return _coast_and_islands(_derive_boundary_segments(mesh.elements, mesh.nodes), mesh.nodes)
 
 
 def _coast_and_islands(
@@ -1328,11 +1366,15 @@ def _translate_domain(domain: Domain, origin: np.ndarray, exact: bool = False) -
     new: dict[str, object] = {"bbox": (b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0)}
     for name in ("sdf", "fd", "bathymetry"):
         fn = getattr(domain, name, None)
-        rings = getattr(fn, "rings", None) if exact else None
+        rings = getattr(fn, "rings", None)
         if rings is not None:
-            new[name] = fast_sdf([np.asarray(r, dtype=np.float64) - origin for r in rings])
+            rings = [np.asarray(r, dtype=np.float64) - origin for r in rings]
+        if rings is not None and exact:
+            new[name] = fast_sdf(rings)
         elif fn is not None:
-            new[name] = _translated(fn, origin)
+            new[name] = moved = _translated(fn, origin)
+            if rings is not None:
+                moved.rings = rings  # type: ignore[attr-defined]
     for name in ("pfix", "pts", "fixed_points", "boundary_polygon"):
         v = getattr(domain, name, None)
         if v is not None and np.size(v):
@@ -1991,6 +2033,13 @@ def triangulate(
                     UserWarning,
                     stacklevel=2,
                 )
+            if getattr(_sdf, "rings", None) is not None and sum(map(len, _new)) < sum(map(len, _rings)):
+                # The mesh ends at the thinned rings, so the distance must too.
+                # With the old outline a cut corner of an island counted as land,
+                # and the whole mesh could be taken for the outside.
+                from admesh._fast_sdf import fast_sdf
+
+                _sdf = fast_sdf(_new)
             _rings = _new
         else:
             _min_e = np.inf
@@ -2155,11 +2204,20 @@ def triangulate(
     if not boundaries:
         boundaries = _coast_and_islands(_derive_boundary_segments(elements, nodes), nodes)
 
+    depth = None
+    if api_domain is not None and api_domain.bathymetry is not None:
+        depth = np.asarray(api_domain.bathymetry(nodes), dtype=np.float64)
+        if depth.shape != (len(nodes),):
+            raise ValueError(
+                f"triangulate: Domain.bathymetry must return one value per point, "
+                f"got shape {depth.shape} for {len(nodes)} points"
+            )
+
     return Mesh(
         nodes=nodes if _origin is None else nodes + _origin,
         elements=elements,
         boundaries=boundaries,
-        bathymetry=None,
+        bathymetry=depth,
         quality=np.asarray(q_per, dtype=np.float64),
         title="",
     )

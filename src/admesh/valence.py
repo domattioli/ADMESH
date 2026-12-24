@@ -159,26 +159,10 @@ def _interpolate_moved(mesh: "Mesh", nodes: np.ndarray, moved: np.ndarray) -> np
     """Depths of *mesh* for its nodes at new places, linear in each old triangle."""
     if mesh.bathymetry is None or not moved.size:
         return mesh.bathymetry
-    from scipy.spatial import cKDTree
+    from admesh._depth import mesh_interpolator
 
     z = np.array(mesh.bathymetry, dtype=np.float64)
-    corners = mesh.nodes[mesh.elements]
-    count = min(32, len(corners))
-    near = cKDTree(corners.mean(axis=1)).query(nodes[moved], k=count)[1].reshape(len(moved), count)
-    for n, tris in zip(moved, near):
-        for candidates in (tris, np.arange(len(corners))):  # all triangles, if none near holds it
-            p = corners[candidates]
-            u, v, w = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0], nodes[n] - p[:, 0]
-            area = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
-            with np.errstate(divide="ignore", invalid="ignore"):
-                s = (w[:, 0] * v[:, 1] - w[:, 1] * v[:, 0]) / area
-                t = (u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]) / area
-            inside = np.nan_to_num(np.minimum(np.minimum(s, t), 1.0 - s - t), nan=-np.inf)
-            best = int(inside.argmax())
-            if inside[best] >= -1e-9:
-                break
-        weights = np.array([1.0 - s[best] - t[best], s[best], t[best]])
-        z[n] = weights @ mesh.bathymetry[mesh.elements[candidates[best]]]
+    z[moved] = mesh_interpolator(mesh.nodes, mesh.elements, z)(nodes[moved])
     return z
 
 

@@ -12,6 +12,7 @@ from admesh.api import (
     BoundarySegment,
     Domain,
     Mesh,
+    mesh_boundaries,
     triangulate,
 )
 from admesh.batch import triangulate_batch
@@ -53,6 +54,7 @@ __all__ = [
     "BoundaryType",
     "Domain",
     "Mesh",
+    "mesh_boundaries",
     # --- Top-level triangulation entry point ---
     "triangulate",
     "triangulate_batch",

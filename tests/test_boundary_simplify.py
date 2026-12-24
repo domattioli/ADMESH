@@ -129,3 +129,20 @@ def test_default_square_equals_channel_refine_false():
     b = admesh.triangulate(_dom(sq), h_max=0.2, seed=0, boundary="fixed",
                            quality_gate=(0, 0), channel_refine=False)
     assert len(a.nodes) == len(b.nodes)
+
+
+@pytest.mark.parametrize("offset", [0.0, 4.2e6])
+@pytest.mark.parametrize("tol", [0.65, 1.0, 2.0])
+def test_simplify_larger_than_an_island(tol, offset):
+    """The island loses a corner; the mesh ends at the thinned ring."""
+    box = np.array([[0, 0], [4, 0], [4, 3], [0, 3.0]]) + offset
+    island = np.array([[1, 1], [1.6, 1], [1.6, 1.7], [1, 1.7]]) + offset
+    m = admesh.triangulate(_domain_from_polygon([box, island]), h_max=0.4, seed=0,
+                           simplify=tol, quality_gate=(0.2, 0.5))
+    kept = _simplify_ring(island, tol)
+    assert len(kept) == 3
+    q = m.nodes[m.elements] - offset
+    area = 0.5 * np.abs((q[:, 1, 0] - q[:, 0, 0]) * (q[:, 2, 1] - q[:, 0, 1])
+                        - (q[:, 2, 0] - q[:, 0, 0]) * (q[:, 1, 1] - q[:, 0, 1])).sum()
+    assert area == pytest.approx(12.0 - 0.5 * 0.6 * 0.7, rel=1e-6)
+    assert len(m.boundaries) == 2

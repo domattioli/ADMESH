@@ -8,6 +8,8 @@ package's plot methods. ``chilmesh`` owns the matplotlib dependency. The
 
 from __future__ import annotations
 
+import numpy as np
+
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -36,7 +38,10 @@ def to_chilmesh(mesh: "Mesh"):
     ----------
     mesh : Mesh
         Source mesh; ``mesh.nodes`` and ``mesh.elements`` are passed straight
-        through as the CHILmesh ``points`` and ``connectivity``.
+        through as the CHILmesh ``points`` and ``connectivity``. Depths become
+        the third column of ``points``, positive down as CHILmesh keeps them.
+        Boundary segments become ``boundary_segments`` with their ADCIRC code
+        and nodes; CHILmesh has no place for the columns of weirs and pipes.
 
     Returns
     -------
@@ -49,7 +54,17 @@ def to_chilmesh(mesh: "Mesh"):
         If ``chilmesh`` is not installed (``pip install admesh2D[viz]``).
     """
     CHILmesh = _require_chilmesh()
-    return CHILmesh(connectivity=mesh.elements, points=mesh.nodes)
+    points = mesh.nodes
+    if mesh.bathymetry is not None:
+        points = np.column_stack([points, 0.0 - mesh.bathymetry])
+    result = CHILmesh(connectivity=mesh.elements, points=points)
+    # The form in which CHILmesh reads them from a fort.14 file, open ones first.
+    result.boundary_segments = [
+        {"kind": "open" if s.is_open else "flow", "ibtype": int(s.bc_type), "nodes": s.node_ids.copy()}
+        for s in sorted(mesh.boundaries, key=lambda s: not s.is_open)
+    ]
+    result.boundaries_present = True
+    return result
 
 
 def plot_mesh(mesh: "Mesh", ax=None, **kwargs):

@@ -117,10 +117,10 @@ def test_a_ring_that_touches_itself_gets_one_code_from_its_whole_area() -> None:
         areas = [_signed_area(mesh.nodes[seg.node_ids[:-1]]) for seg in mesh.boundaries]
         return list(zip(_codes(mesh), areas))
 
-    # The walk passes the shared node on its way: one ring, an island as a whole.
+    # One ring, an island as a whole, whether the walk passes the shared node on
+    # its way or starts there.
     assert rings(np.append(others, pinch)) == [(0, 9.0), (1, -0.75)]
-    # The walk starts at the shared node: two rings, each with its own code.
-    assert rings(np.insert(others, 0, pinch)) == [(0, 9.0), (1, -1.0), (0, 0.25)]
+    assert rings(np.insert(others, 0, pinch)) == [(0, 9.0), (1, -0.75)]
 
 
 @pytest.mark.parametrize("boundary", ["fixed", "free"])
@@ -372,6 +372,44 @@ def test_the_converter_in_the_docs_gives_the_new_file(tmp_path, monkeypatch) -> 
     exec(converter, {})  # noqa: S102
 
     assert Path("new.14").read_bytes() == Path("want.14").read_bytes()
+
+
+PINCHED = {  # one character per cell, "#" is water
+    "two parts share a corner": (["#.", ".#"], [0]),
+    "two holes share a corner": (["####", "##.#", "#.##", "####"], [0, 1, 1]),
+    "a part in a hole touches its rim": (["#####", "##..#", "#.#.#", "#...#", "#####"], [0, 1]),
+    "a hole touches the coast": (["###.", "##.#", "####"], [0, 1]),
+}
+
+
+@pytest.mark.parametrize("shape", PINCHED)
+def test_codes_do_not_depend_on_the_numbering_of_the_nodes(shape) -> None:
+    rows, codes = PINCHED[shape]
+    mesh = _grid_mesh([
+        (float(x), float(y), 1.0)
+        for y, row in enumerate(reversed(rows)) for x, cell in enumerate(row) if cell == "#"
+    ])
+    rng = np.random.default_rng(0)
+    seen = set()
+    for _ in range(200):
+        shuffled = _in_node_order(mesh, rng.permutation(mesh.n_nodes))
+        rings = admesh.mesh_boundaries(shuffled.nodes, shuffled.elements)
+        assert _codes(dataclasses.replace(shuffled, boundaries=rings)) == codes
+        seen.add(frozenset(
+            (*shuffled.nodes[a], *shuffled.nodes[b], int(ring.bc_type), len(ring.node_ids))
+            for ring in rings for a, b in pairwise(ring.node_ids)
+        ))
+    assert len(seen) == 1
+
+
+def test_mesh_boundaries_labels_a_mesh_as_triangulate_does() -> None:
+    mesh = _bay()
+    flipped = mesh.elements.copy()
+    flipped[::2] = flipped[::2, ::-1]  # half of the triangles turn the other way
+
+    for elements in (mesh.elements, flipped, mesh.elements.tolist()):
+        rings = admesh.mesh_boundaries(mesh.nodes, elements)
+        assert dataclasses.replace(mesh, boundaries=rings).equals(mesh)
 
 
 def test_published_file_with_weirs_keeps_its_codes_and_nodes() -> None:

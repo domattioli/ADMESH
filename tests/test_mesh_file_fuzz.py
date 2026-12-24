@@ -191,6 +191,6 @@ def test_a_mesh_that_names_a_missing_node_is_not_written(fmt, wrong, tmp_path) -
 @pytest.mark.parametrize("value", ["nan", "inf"])
 def test_gmsh_node_without_a_place_is_refused(value) -> None:
     mesh = Mesh(nodes=np.array([[0.0, 0], [1, 0], [0, 1]]), elements=np.array([[0, 1, 2]]))
-    text = _text(write_msh, mesh).replace("2 1.000000", f"2 {value}")
+    text = _text(write_msh, mesh).replace("2 1.0000000000 ", f"2 {value} ")
     with pytest.raises(GmshParseError, match="finite x and y"):
         read_msh(io.StringIO(text))

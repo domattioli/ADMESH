@@ -461,7 +461,7 @@ def write_fort14(
     mesh: Mesh,
     path: "str | os.PathLike[str] | TextIO",
     *,
-    precision: int = 6,
+    precision: int = 10,
 ) -> None:
     """Serialize ``mesh`` to ADCIRC v55 fort.14 format.
 
@@ -483,7 +483,8 @@ def write_fort14(
         Destination file path, or an already-open text stream (written to in
         place and left open by the caller).
     precision : int, optional
-        Number of decimal places for emitted coordinates (default ``6``).
+        Number of decimal places for emitted coordinates (default ``10``, which is
+        about 0.01 mm in degrees).
         Must be ``>= 1``.
 
     Returns
@@ -495,11 +496,24 @@ def write_fort14(
     ------
     ValueError
         If ``precision < 1``, or if the mesh names a node it does not have.
+
+    Warns
+    -----
+    UserWarning
+        If the mesh has no depth. The file then has depth 0 at every node, which
+        a tide model accepts as it is.
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")
 
     _check_node_ids(mesh, "write_fort14")
+    if mesh.bathymetry is None:
+        warnings.warn(
+            "write_fort14: the mesh has no depth, so the file has depth 0 at every node. "
+            "Set Mesh.bathymetry (elevation, positive up) before a model run.",
+            UserWarning,
+            stacklevel=2,
+        )
     open_segs = [s for s in mesh.boundaries if s.is_open]
     land_segs = [s for s in mesh.boundaries if not s.is_open]
     bathy = (
