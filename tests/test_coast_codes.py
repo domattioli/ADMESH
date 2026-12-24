@@ -232,6 +232,27 @@ def _from_polygon_file(tmp_path, monkeypatch) -> Mesh:
     return admesh.triangulate(path, h_max=1.0, max_iter=60, seed=0, quality_gate=(0.0, 0.0))
 
 
+def _from_batch_in_process(tmp_path, monkeypatch) -> Mesh:
+    return _from_batch(tmp_path, monkeypatch, n_jobs=1)
+
+
+def _from_sdf(tmp_path, monkeypatch) -> Mesh:
+    domain = Domain(sdf=_domain_from_polygon([SQUARE, ISLAND]).sdf, bbox=(0.0, 0.0, 10.0, 10.0))
+    return admesh.triangulate(domain, h_max=1.0, max_iter=60, seed=0, quality_gate=(0.0, 0.0))
+
+
+def _with_octree(tmp_path, monkeypatch) -> Mesh:
+    return _bay(background="octree")
+
+
+def _with_medial_method(tmp_path, monkeypatch) -> Mesh:
+    return _bay(medial_method="grid")
+
+
+def _with_simplify(tmp_path, monkeypatch) -> Mesh:
+    return _bay(simplify=0.1)
+
+
 def _with_channel_refine(tmp_path, monkeypatch) -> Mesh:
     return _bay(channel_refine=True)
 
@@ -248,11 +269,11 @@ def _balanced(tmp_path, monkeypatch) -> Mesh:
     return balance_valence_triangles(_bay()).mesh
 
 
-def _from_batch(tmp_path, monkeypatch) -> Mesh:
+def _from_batch(tmp_path, monkeypatch, n_jobs=2) -> Mesh:
     path = tmp_path / "source.14"
     _bay().to_fort14(path)
     options = {"h_max": 0.7, "max_iter": 60, "seed": 0, "quality_gate": (0.0, 0.0)}
-    return admesh.triangulate_batch([path, path], n_jobs=2, **options)[1]
+    return admesh.triangulate_batch([path, path], n_jobs=n_jobs, **options)[1]
 
 
 WAYS = [
@@ -263,6 +284,11 @@ WAYS = [
     _from_polygon_file,
     _from_gmsh,
     _from_batch,
+    _from_batch_in_process,
+    _from_sdf,
+    _with_octree,
+    _with_medial_method,
+    _with_simplify,
     _with_channel_refine,
     _with_channel_refine_free,
     _with_size_field,
@@ -280,7 +306,8 @@ def test_every_path_writes_closed_rings(make, tmp_path, monkeypatch) -> None:
     assert _codes(admesh.read_fort14(tmp_path / "out.14")) == [0, 1]
 
 
-@pytest.mark.parametrize("make", WAYS)
+# Worker processes do not see the patch below.
+@pytest.mark.parametrize("make", [way for way in WAYS if way is not _from_batch])
 def test_the_code_of_the_ring_walk_never_reaches_a_mesh(make, tmp_path, monkeypatch) -> None:
     """``_derive_boundary_segments`` gives every ring one code; no mesh may show it."""
     walk = api._derive_boundary_segments

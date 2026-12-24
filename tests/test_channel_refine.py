@@ -116,7 +116,8 @@ def test_free_boundary_without_a_channel_is_not_refined(kind):
                            quality_gate=(0, 0), channel_refine=refine)
         for refine in (True, False)
     )
-    assert len(on.nodes) == len(off.nodes)  # 88; it was 5793
+    assert len(on.nodes) == len(off.nodes)
+    assert len(on.nodes) < 120  # 88 on Linux; 3699 in release 1.2.0
 
 
 def test_free_boundary_follows_the_channel_field():
@@ -131,9 +132,8 @@ def test_free_boundary_follows_the_channel_field():
     assert np.median(size[(np.abs(x - 0.5) < 0.2) & (np.abs(y - 0.5) < 0.2)]) > 0.1
 
 
-@pytest.mark.parametrize("boundary", ["free", "fixed"])
-def test_lattice_starts_at_the_smallest_size_of_the_field(boundary, monkeypatch):
-    """Coarser would lose the channel, finer would refine the whole domain."""
+def _solver_input(monkeypatch, dom, **options):
+    """Start spacing and size field that ``triangulate`` hands to the solver."""
     seen = {}
 
     def stop(port_domain, h0, fh, opts):
@@ -143,20 +143,43 @@ def test_lattice_starts_at_the_smallest_size_of_the_field(boundary, monkeypatch)
     monkeypatch.setattr(admesh.api, "_solve", stop)
     # Without this the field is cut off at the spacing under test.
     monkeypatch.setattr(admesh.api, "_at_least", lambda fh, floor: fh)
-    dom = _dom()
     with pytest.raises(RuntimeError, match="stop before"):
-        admesh.triangulate(dom, h_max=0.25, seed=0, boundary=boundary,
-                           quality_gate=(0, 0), channel_refine=True)
-    x, y = np.meshgrid(np.linspace(0, 3, 1201), np.linspace(0, 1, 401))
+        admesh.triangulate(dom, seed=0, quality_gate=(0, 0), channel_refine=True, **options)
+    return seen["h0"], seen["fh"]
+
+
+def _smallest(fh, dom):
+    x0, y0, x1, y1 = dom.bbox
+    x, y = np.meshgrid(np.linspace(x0, x1, 1201), np.linspace(y0, y1, 1201))
     p = np.column_stack([x.ravel(), y.ravel()])
-    smallest = float(np.min(seen["fh"](p[np.asarray(dom.sdf(p)) < 0.0])))
+    return float(np.min(fh(p[np.asarray(dom.sdf(p)) < 0.0])))
+
+
+@pytest.mark.parametrize("boundary", ["free", "fixed"])
+def test_lattice_starts_at_the_smallest_size_of_the_field(boundary, monkeypatch):
+    """Coarser would lose the channel, finer would refine the whole domain."""
+    dom = _dom()
+    h0, fh = _solver_input(monkeypatch, dom, h_max=0.25, boundary=boundary)
+    smallest = _smallest(fh, dom)
     assert smallest < 0.25 / 4
-    assert 0.95 * smallest <= seen["h0"] <= 1.05 * smallest
+    assert 0.95 * smallest <= h0 <= 1.05 * smallest
+
+
+def test_lattice_of_a_channel_wider_than_the_finest_size(monkeypatch):
+    """The smallest size of this ring is far above ``h_max / 8``, the old spacing."""
+    ring = admesh.Domain(
+        sdf=lambda p: np.abs(np.hypot(p[:, 0], p[:, 1]) - 1.0) - 0.15,
+        bbox=(-1.15, -1.15, 1.15, 1.15),
+    )
+    h0, fh = _solver_input(monkeypatch, ring, h_max=0.2, boundary="free")
+    smallest = _smallest(fh, ring)
+    assert 2 * 0.2 / 8 < smallest < 0.6 * 0.2
+    assert 0.9 * smallest <= h0 <= 1.1 * smallest
 
 
 def test_free_boundary_keeps_the_memory_limit(monkeypatch):
     monkeypatch.setattr(admesh.api, "_MAX_LATTICE_NODES", 2000)
     with pytest.warns(UserWarning, match="needs too much memory"):
-        m = admesh.triangulate(_dom(), h_max=0.25, seed=0, boundary="free",
-                               quality_gate=(0, 0), channel_refine=True)
-    assert len(m.elements) > 0
+        h0, _ = _solver_input(monkeypatch, _dom(), h_max=0.25, boundary="free")
+    # 2000 lattice points on the 3 x 1 bounding box.
+    assert h0 == pytest.approx((3.0 / 2000) ** 0.5, rel=0.1)
