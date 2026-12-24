@@ -278,6 +278,100 @@ class TestFlipsKeepMeshValid:
         assert (_signed_areas(result.mesh) > 0).all()
         _assert_same_region(mesh, result.mesh)
 
+    def test_two_flips_in_one_pass_never_make_the_same_edge(self):
+        """Quads 0-2-1-3 and 0-4-1-5 share opposite nodes 0 and 1.
+
+        Both flips want edge 0-1 in the same pass. Two such quads overlap, so
+        this needs an input with two sheets, but edge 0-1 must still not end
+        up with four triangles.
+        """
+        nodes = np.array(
+            [[-1, 0], [1, 0], [0, -1], [0, 1], [0, -2], [0, 2]], dtype=np.float64
+        )
+        elements = np.array([[2, 3, 0], [3, 2, 1], [4, 5, 0], [5, 4, 1]], dtype=np.int64)
+        seg = BoundarySegment(
+            node_ids=np.array([2, 3, 4, 5], dtype=np.int64),
+            bc_type=BoundaryType.MAINLAND,
+            is_open=False,
+        )
+        mesh = Mesh(nodes=nodes, elements=elements, boundaries=(seg,))
+        result = balance_valence_triangles(mesh)
+        assert result.edges_flipped == 1
+        assert _edge_counts(result.mesh)[(0, 1)] == 2
+        assert (_signed_areas(result.mesh) > 0).all()
+
+    @pytest.mark.parametrize("on_line", [0.5, 1.0 / 3.0, 0.7])
+    def test_flat_flip_is_refused_near_and_far_from_the_origin(self, on_line):
+        """Node 1 lies on segment 3-4, so the flip would make a flat triangle.
+
+        At UTM coordinates rounding moves node 1 off the segment by about
+        1e-10, to either side. That must not turn the flip into a legal one.
+        The quality gate is off here because it would hide the difference.
+        """
+        base = _make_valence3_mesh(tip=(4.0, 4.0))
+        nodes = base.nodes.copy()
+        nodes[3] = nodes[4] + (nodes[1] - nodes[4]) / on_line
+        cfg = BalanceConfig(quality_gate=0.0)
+        for shift in ((0.0, 0.0), (4.5e5, 4.1e6), (123456.789, 987654.321), (-7.1e5, 3.3e5)):
+            mesh = Mesh(
+                nodes=nodes + np.array(shift),
+                elements=base.elements,
+                boundaries=base.boundaries,
+            )
+            assert balance_valence_triangles(mesh, cfg).edges_flipped == 0, shift
+
+    @pytest.mark.parametrize("gate", [0.05, 0.0])
+    def test_same_flips_at_utm_coordinates(self, gate):
+        """A shifted copy of a jittered grid gets exactly the same flips."""
+        n = 12
+        rng = np.random.default_rng(3)
+        x, y = np.meshgrid(np.arange(n), np.arange(n))
+        nodes = np.column_stack([x.ravel(), y.ravel()]).astype(np.float64)
+        inner = (nodes > 0).all(axis=1) & (nodes < n - 1).all(axis=1)
+        # Leave half of the nodes on the grid: collinear triples are common.
+        moved = inner & (rng.random(n * n) < 0.5)
+        nodes[moved] += rng.uniform(-0.2, 0.2, (int(moved.sum()), 2))
+        elements = []
+        for j in range(n - 1):
+            for i in range(n - 1):
+                p, q, r, s = j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i
+                if rng.random() < 0.5:
+                    elements += [[p, q, r], [p, r, s]]
+                else:
+                    elements += [[p, q, s], [q, r, s]]
+        mesh = Mesh(nodes=nodes, elements=np.array(elements, dtype=np.int64))
+        cfg = BalanceConfig(quality_gate=gate)
+        near = balance_valence_triangles(mesh, cfg)
+        assert near.edges_flipped > 10
+        _assert_same_region(mesh, near.mesh)
+        for shift in ((4.5e5, 4.1e6), (123456.789, 987654.321)):
+            moved_mesh = Mesh(nodes=nodes + np.array(shift), elements=mesh.elements)
+            far = balance_valence_triangles(moved_mesh, cfg)
+            np.testing.assert_array_equal(far.mesh.elements, near.mesh.elements)
+            assert (_signed_areas(far.mesh) > 0).all()
+
+    def test_clockwise_mesh_keeps_its_order(self):
+        """The flip follows the input order instead of mixing both orders."""
+        base = _make_valence3_mesh(tip=(4.0, 4.0))
+        mesh = Mesh(
+            nodes=base.nodes,
+            elements=base.elements[:, ::-1].copy(),
+            boundaries=base.boundaries,
+        )
+        result = balance_valence_triangles(mesh)
+        assert result.edges_flipped == 1
+        assert (_signed_areas(result.mesh) < 0).all()
+
+    def test_pair_with_mixed_order_is_not_flipped(self):
+        """A pair that already mixes both orders has no order to keep."""
+        base = _make_valence3_mesh(tip=(4.0, 4.0))
+        elements = base.elements.copy()
+        elements[3] = elements[3, ::-1]
+        mesh = Mesh(nodes=base.nodes, elements=elements, boundaries=base.boundaries)
+        result = balance_valence_triangles(mesh)
+        assert result.edges_flipped == 0
+        np.testing.assert_array_equal(result.mesh.elements, elements)
+
     def test_real_mesh_stays_valid(self):
         """Block_O (2811 nodes): flips happen and every triangle stays valid."""
         path = Path(__file__).parent / "fixtures" / "meshes" / "Block_O.14"
@@ -287,6 +381,22 @@ class TestFlipsKeepMeshValid:
         assert result.stats_after.pct_at_ideal > result.stats_before.pct_at_ideal
         assert (_signed_areas(result.mesh) > 0).all()
         _assert_same_region(mesh, result.mesh)
+
+
+def test_unused_last_node():
+    """An unused last node counts like any other unused node: valence 0."""
+    base = _make_valence3_mesh(tip=(4.0, 4.0))
+    mesh = Mesh(
+        nodes=np.vstack([base.nodes, [[9.0, 9.0]]]),
+        elements=base.elements,
+        boundaries=base.boundaries,
+    )
+    result = balance_valence_triangles(mesh)
+    np.testing.assert_array_equal(
+        result.mesh.elements, balance_valence_triangles(base).mesh.elements
+    )
+    assert result.stats_before.min_val == 0
+    assert "Min/Mean/Max   : 0/1.50/3" in get_valence_report(mesh)
 
 
 def test_quickstart_valence_snippet_runs():
