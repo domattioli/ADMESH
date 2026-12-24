@@ -19,6 +19,8 @@ _HALVINGS = 11
 #: Samples of an edge that lies on the boundary, for a polygon and for any other
 #: distance function, which may be slow: gaps down to 1/512 and 1/128 of it are seen.
 _SAMPLES = 512, 128
+#: Edges sampled in one call, which bounds the memory.
+_BLOCK = 1000
 
 
 def bridging_edges(nodes: np.ndarray, elements: np.ndarray, sdf: Callable) -> np.ndarray:
@@ -49,9 +51,11 @@ def bridging_edges(nodes: np.ndarray, elements: np.ndarray, sdf: Callable) -> np
     # sampled instead: it may still cross the foot of a thin spit of land.
     on_boundary = np.arange(len(edges))
     for places in (np.array([0.21, 0.5, 0.83]), (np.arange(samples) + 0.5) / samples):
-        d = dist(np.repeat(on_boundary, len(places)), np.tile(places, len(on_boundary)))
-        flat = np.abs(d).reshape(-1, len(places)) <= 1e-6 * length[on_boundary, None]
-        on_boundary = on_boundary[flat.all(axis=1)]
+        flat = [on_boundary[:0]]
+        for some in np.split(on_boundary, range(_BLOCK, len(on_boundary), _BLOCK)):
+            d = dist(np.repeat(some, len(places)), np.tile(places, len(some))).reshape(-1, len(places))
+            flat.append(some[(np.abs(d) <= 1e-6 * length[some, None]).all(axis=1)])
+        on_boundary = np.concatenate(flat)
     edge = np.setdiff1d(np.arange(len(edges)), on_boundary)
     mid, half = np.full(len(edge), 0.5), 0.5
     for _ in range(_HALVINGS + 1):

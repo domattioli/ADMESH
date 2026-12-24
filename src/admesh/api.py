@@ -869,7 +869,9 @@ def mesh_boundaries(nodes: np.ndarray, elements: np.ndarray) -> tuple[BoundarySe
     Raises
     ------
     ValueError
-        If a triangle is listed twice, or more than two triangles share an edge.
+        If a triangle is listed twice or names a node twice, if more than two
+        triangles share an edge, or if triangles lie on top of each other so
+        that the boundary edges form no closed rings.
     """
     from admesh.loaders import _counterclockwise
 
@@ -878,11 +880,17 @@ def mesh_boundaries(nodes: np.ndarray, elements: np.ndarray) -> tuple[BoundarySe
     )
     triangles = np.sort(mesh.elements, axis=1)
     edges = np.concatenate([triangles[:, k] for k in ([0, 1], [1, 2], [0, 2])])
+    if (triangles[:, 1:] == triangles[:, :-1]).any():
+        raise ValueError("mesh_boundaries: a triangle names a node twice")
     if len(np.unique(triangles, axis=0)) < len(triangles):
         raise ValueError("mesh_boundaries: a triangle is listed twice")
-    if len(edges) and np.unique(edges, axis=0, return_counts=True)[1].max() > 2:
+    count = np.unique(edges, axis=0, return_counts=True)[1]
+    if (count > 2).any():
         raise ValueError("mesh_boundaries: more than two triangles share an edge, so the boundary is not defined")
-    return _coast_and_islands(_derive_boundary_segments(mesh.elements, mesh.nodes), mesh.nodes)
+    rings = _derive_boundary_segments(mesh.elements, mesh.nodes)
+    if sum(len(ring.node_ids) for ring in rings) != (count == 1).sum():
+        raise ValueError("mesh_boundaries: triangles lie on top of each other, so the boundary has no closed rings")
+    return _coast_and_islands(rings, mesh.nodes)
 
 
 def _coast_and_islands(

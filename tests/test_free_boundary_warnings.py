@@ -126,6 +126,19 @@ def test_edges_on_the_boundary_are_not_searched() -> None:
     assert sum(asked) < 0.5 * everything  # which includes one search
 
 
+def test_the_result_does_not_depend_on_the_size_of_the_blocks(monkeypatch) -> None:
+    from admesh import _free_boundary
+
+    domain = Domain.from_polygon(slit(0.01))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mesh = admesh.triangulate(domain, h_max=0.16, boundary="free", quality_gate=None)
+    whole = _free_boundary.bridging_edges(mesh.nodes, mesh.elements, domain.sdf)
+    assert len(whole)
+    monkeypatch.setattr(_free_boundary, "_BLOCK", 7)
+    np.testing.assert_array_equal(_free_boundary.bridging_edges(mesh.nodes, mesh.elements, domain.sdf), whole)
+
+
 @pytest.mark.parametrize("rings, area", [
     ([SQUARE], 100.0),
     ([SQUARE, HOLE], 96.0),

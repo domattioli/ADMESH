@@ -423,6 +423,12 @@ def test_mesh_boundaries_refuses_triangles_on_top_of_each_other() -> None:
     fan = np.array([[0, 1, 2], [0, 1, 3], [0, 1, 4]])
     with pytest.raises(ValueError, match="more than two triangles share an edge"):
         admesh.mesh_boundaries(np.array([[0, 0], [1, 0], [0, 1], [0, 2], [0, -1.0]]), fan)
+    with pytest.raises(ValueError, match="names a node twice"):
+        admesh.mesh_boundaries(np.array([[0, 0], [1, 0.0]]), np.array([[0, 0, 1]]))
+    # Each edge has one or two triangles here, but they do not lie side by side.
+    nodes = np.array([[3, 4], [3, 1], [2, 4], [2, 4], [2, 1], [3, 0.0]])
+    with pytest.raises(ValueError, match="on top of each other"):
+        admesh.mesh_boundaries(nodes, np.array([[1, 5, 2], [5, 3, 1]]))
     assert admesh.mesh_boundaries(np.empty((0, 2)), np.empty((0, 3), dtype=int)) == ()
 
 

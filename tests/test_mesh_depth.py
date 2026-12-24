@@ -173,6 +173,20 @@ def test_a_missing_depth_stays_at_its_node() -> None:
         if np.isfinite(depth[[i, j]]).all():
             points = np.linspace(mesh.nodes[i], mesh.nodes[j], 40)
             np.testing.assert_allclose(at(points), _plane(points), atol=1e-9)
+            towards = 1e-9 * (mesh.nodes[3] - points)  # as far off as the solver leaves a node
+            np.testing.assert_allclose(at(points + towards), _plane(points), atol=1e-6)
+
+
+def test_missing_depths_do_not_spread_along_the_coast_far_from_the_origin() -> None:
+    shift = np.array([5e5, 4.2e6])
+    mesh = _source()
+    depth = _plane(mesh.nodes)
+    inner = (mesh.nodes[:, 1] > 0.1) & (mesh.nodes[:, 1] < 2.5)
+    depth[inner] = np.nan
+    at = mesh_interpolator(mesh.nodes + shift, mesh.elements, depth)
+    coast = np.column_stack([np.linspace(0.0, 10.0, 200), np.zeros(200)])
+    np.testing.assert_allclose(at(coast + shift), _plane(coast), atol=1e-6)
+    assert np.isnan(at(coast + shift + [0.0, 0.1])).all()
 
 
 @pytest.mark.parametrize("offset", [(0.0, 0.0), (5e5, 4.2e6), (-94.0, 29.0)])
