@@ -143,3 +143,26 @@ def test_medial_method_none_matches_call_without_keyword(l_domain):
 def test_medial_method_unknown_value_raises(l_domain):
     with pytest.raises(ValueError, match="medial_method"):
         triangulate(l_domain, h_max=0.1, seed=1, medial_method="bogus")
+
+
+@pytest.mark.parametrize("scale", [1e-7, 1e-5, 1e-3, 1e5])
+def test_field_does_not_depend_on_the_unit_of_length(scale):
+    """A channel in degrees must get the sizes of the same channel in metres."""
+
+    def field(k):
+        channel = Domain(sdf=_rect_sdf(0.0, 0.0, 2.0 * k, 0.15 * k), bbox=(0.0, 0.0, 2.0 * k, 0.15 * k))
+        x, y = np.meshgrid(np.linspace(0.2, 1.8, 40) * k, np.linspace(0.02, 0.13, 8) * k)
+        sizes = vdt_size_field(channel, 0.02 * k, hmin=0.02 * k, hmax=0.2 * k)
+        return sizes(np.column_stack([x.ravel(), y.ravel()])) / k
+
+    np.testing.assert_allclose(field(scale), field(1.0), atol=0.011)  # rounding can move one grid cell
+
+
+@pytest.mark.parametrize("radius", [0.05, 0.1])
+def test_small_round_basin_keeps_a_width(radius):
+    """Every axis point of a disk narrower than ``delta_w`` meets the pruning rule."""
+    disk = Domain(sdf=lambda p: np.hypot(p[:, 0], p[:, 1]) - radius, bbox=(-radius, -radius, radius, radius))
+    field = vdt_size_field(disk, radius / 10, hmin=0.002, hmax=0.2, R=2.0)
+    a = np.linspace(0.0, 2.0 * np.pi, 40)
+    pts = np.vstack([r * radius * np.column_stack([np.cos(a), np.sin(a)]) for r in (0.0, 0.3, 0.6, 0.9)])
+    np.testing.assert_allclose(field(pts), radius / 2, rtol=0.15)  # f_w = 2 r, h = f_w / (2 R)

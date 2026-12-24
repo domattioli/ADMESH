@@ -278,7 +278,7 @@ class TestFlipsKeepMeshValid:
         assert (_signed_areas(result.mesh) > 0).all()
         _assert_same_region(mesh, result.mesh)
 
-    def test_two_flips_in_one_pass_never_make_the_same_edge(self):
+    def test_two_flips_in_one_pass_never_make_the_same_edge(self, monkeypatch):
         """Quads 0-2-1-3 and 0-4-1-5 share opposite nodes 0 and 1.
 
         Both flips want edge 0-1 in the same pass. Two such quads overlap, so
@@ -295,6 +295,8 @@ class TestFlipsKeepMeshValid:
             is_open=False,
         )
         mesh = Mesh(nodes=nodes, elements=elements, boundaries=(seg,))
+        # Nodes 0 and 1 lie on the rim. Count them as interior: that makes both flips wanted.
+        monkeypatch.setattr("admesh.valence._boundary_mask", lambda m: np.arange(m.n_nodes) > 1)
         result = balance_valence_triangles(mesh)
         assert result.edges_flipped == 1
         assert _edge_counts(result.mesh)[(0, 1)] == 2
@@ -434,3 +436,16 @@ class TestGetValenceReport:
         cfg = BalanceConfig(ideal_valence=4)
         report = get_valence_report(mesh, config=cfg)
         assert "ideal=4" in report
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_rim_nodes_are_not_interior_even_if_no_segment_names_them(named):
+    """A mesh from a file without boundary lines has a rim but no segments."""
+    mesh = _make_grid_mesh(with_boundary=True)
+    if not named:
+        mesh = Mesh(nodes=mesh.nodes, elements=mesh.elements)
+    on_rim = np.unique([edge for edge, n in _edge_counts(mesh).items() if n == 1])
+
+    assert f"Interior nodes : {mesh.n_nodes - len(on_rim)}\n" in get_valence_report(mesh)
+    result = balance_valence_triangles(mesh)
+    assert result.stats_before.min_val >= 4  # a corner of the grid has 1 or 2 triangles

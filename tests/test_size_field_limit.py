@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from admesh.size_field import limit_gradient
 
@@ -44,3 +45,26 @@ def test_uniform_field_unchanged():
     pts = np.c_[rng.uniform(0.0, 2.0, 500), rng.uniform(0.0, 1.0, 500)]
     h_lim = limit_gradient(uniform, BBOX, g=0.2, delta=0.01)
     np.testing.assert_allclose(h_lim(pts), 0.1, atol=1e-9)
+
+
+def test_infinite_size_means_no_limit():
+    """The solver would run forever on an infinite value."""
+
+    def spot(p):
+        return np.where(np.hypot(p[:, 0] - 0.5, p[:, 1] - 0.5) < 0.1, 0.05, np.inf)
+
+    limited = limit_gradient(spot, (0.0, 0.0, 1.0, 1.0), g=0.2, delta=0.02)
+    distance = np.linspace(0.12, 0.45, 12)
+    values = limited(np.column_stack([0.5 + distance, np.full(12, 0.5)]))
+    np.testing.assert_allclose(values, 0.05 + 0.2 * (distance - 0.1), atol=0.2 * 0.02 * 2)
+
+
+@pytest.mark.parametrize("bad", [np.nan, -np.inf])
+def test_nan_size_is_refused(bad):
+    with pytest.raises(ValueError, match="must not be NaN"):
+        limit_gradient(lambda p: np.where(p[:, 0] < 0.5, bad, 0.1), (0.0, 0.0, 1.0, 1.0), delta=0.05)
+
+
+def test_field_without_a_finite_size_is_refused():
+    with pytest.raises(ValueError, match="infinite everywhere"):
+        limit_gradient(lambda p: np.full(len(p), np.inf), (0.0, 0.0, 1.0, 1.0), delta=0.05)

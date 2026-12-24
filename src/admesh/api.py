@@ -448,7 +448,10 @@ class Domain:
         mesh = _counterclockwise(mesh)
 
         # Extract boundary segments (rings) from the mesh
-        bc_segments = _SourceMeshSegments(_derive_boundary_segments(mesh.elements, mesh.nodes))
+        bc_segments = _SourceMeshSegments(
+            BoundarySegment(seg.node_ids, _ring_code(mesh.nodes[seg.node_ids]), is_open=False)
+            for seg in _derive_boundary_segments(mesh.elements, mesh.nodes)
+        )
         if not bc_segments:
             raise ValueError("Mesh has no boundary (is it fully 2D connected?)")
 
@@ -724,6 +727,11 @@ def _derive_boundary_segments(
     )
 
 
+def _ring_code(points: np.ndarray) -> BoundaryType:
+    """Code of a closed boundary ring with the mesh to its left: coast 0, island 1."""
+    return BoundaryType(0 if _signed_area(points) > 0.0 else 1)
+
+
 def _coast_and_islands(
     rings: tuple[BoundarySegment, ...], nodes: np.ndarray
 ) -> tuple[BoundarySegment, ...]:
@@ -743,7 +751,7 @@ def _coast_and_islands(
     return tuple(
         BoundarySegment(
             node_ids=np.append(ring.node_ids, ring.node_ids[0]),
-            bc_type=BoundaryType(0 if _signed_area(nodes[ring.node_ids]) > 0.0 else 1),
+            bc_type=_ring_code(nodes[ring.node_ids]),
             is_open=False,
         )
         for ring in rings

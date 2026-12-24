@@ -53,6 +53,16 @@ These fixes change some meshes. Each one has a named cause below.
 - The descriptions of `BoundaryType` match ADCIRC: 1 is an island with free slip, 11 an island without slip, 20 an outer coast without flow. Names and numbers are unchanged.
 - The valence snippet in the quickstart uses the real argument and result names. The docs no longer claim a boundary valence target of 4.
 - `benchmarks/bench_speed.py --shares` no longer fails when the compiled force step is not built.
+- `import admesh` works where Numba can write no cache, for example in a container with a read-only file system. It raised `RuntimeError: cannot cache function '_solve_iter_nb'`.
+- `limit_gradient` no longer runs forever when the size field returns NaN or infinity. Infinity means "no limit here"; NaN raises a `ValueError`.
+- `compose_size_field` and `user_contribs`: a `combine` function other than the minimum no longer gets a list with infinity in it when there is no built-in field, so `np.maximum.reduce` works. An invalid value without `hmin` or `hmax` no longer becomes 1.0, whatever the unit of the coordinates. Each contribution warns once, not at every solver step.
+- An `h_max` far too large for the domain raises a `ValueError` that says so, not a Qhull or NumPy error.
+- `medial_method="vdt"`: the result no longer depends on the unit of length (channels in degrees were not refined), and a round basin smaller than the coarsest feature width is refined. It got elements about 3 times too large.
+- `background="octree"`: a point on the far edge of the box gets the size of the cell next to it, not of the first cell.
+- Valence statistics and `balance_valence_triangles` treat every node on the rim of the mesh as a boundary node, also when no boundary segment names it. `BalanceConfig.convergence_threshold` is documented as having no effect.
+- `triangulate_batch([])` returns an empty list. `Mesh.equals(x)` is `False` when `x` is not a mesh; it was `NotImplemented`, which counts as true.
+- The segments of `Domain.from_mesh(mesh).bc_segments` have code 0 on the coast and 1 on islands. `print(mesh)` calls code 1 `ISLAND`.
+- C++ library: `read_fort14`, `write_fort14` and `load_domain` throw "not implemented". They returned an empty result without an error. The Python package does not use them.
 - #247: the compiled distmesh step is bit-identical to the NumPy step, so the mesh no longer depends on whether the extension was built. Bar indices out of range and wrong array shapes now raise an error.
 - Meshes at projected coordinates (UTM) no longer lose nodes or overlap. Fixed mode keeps every `Domain.pfix` point. A kept point can lower the minimum quality, so the default quality gate can now raise where it passed before.
 - The bounding box of a loaded domain covers every ring, not only the first.

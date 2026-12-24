@@ -84,3 +84,13 @@ def test_worker_exception_propagates() -> None:
         admesh.triangulate_batch(
             [DOMAIN_REGISTRY["unit_square"], "does/not/exist.toml"], n_jobs=2, **_KW
         )
+
+
+@pytest.mark.parametrize("n_jobs", [None, 1, 2])
+def test_no_domains_give_no_meshes(n_jobs) -> None:
+    assert admesh.triangulate_batch([], n_jobs=n_jobs, **_KW) == []
+
+
+def test_bad_n_jobs_raises_without_domains_too() -> None:
+    with pytest.raises(ValueError, match="n_jobs must be >= 1"):
+        admesh.triangulate_batch([], n_jobs=0, **_KW)

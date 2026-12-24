@@ -524,3 +524,25 @@ class TestTriangulateBackgroundOctree:
         # (exact difference depends on adaptive refinement)
         assert mesh_uniform.n_elements > 0
         assert mesh_octree.n_elements > 0
+
+
+@pytest.mark.parametrize("padding", [0.0, 0.25])
+def test_points_on_the_far_edge_belong_to_the_last_cell(padding):
+    """The box is an exact multiple of the cell, so the far edge starts a cell that does not exist."""
+
+    class Box:
+        bbox = (0.0, 0.0, 2.0, 1.0)
+
+    tree = build_octree(Box, oracle=lambda c: 0.03 + 0.1 * np.hypot(c[:, 0] - 2, c[:, 1] - 1),
+                        h_min=0.03, h_max=0.25, padding=padding)
+    x0, y0, x1, y1 = tree.bbox
+    t = np.linspace(0.0, 1.0, 101)
+    pts = np.vstack([
+        np.column_stack([np.full(101, x1), y0 + t * (y1 - y0)]),
+        np.column_stack([x0 + t * (x1 - x0), np.full(101, y1)]),
+    ])
+    leaf = locate(tree, pts)
+    size = tree.root_size / 2.0 ** tree.depth[leaf]
+    low = np.column_stack([tree.x0 + tree.ix[leaf] * size, tree.y0 + tree.iy[leaf] * size])
+    assert (pts >= low - 1e-12).all()
+    assert (pts <= low + size[:, None] + 1e-12).all()

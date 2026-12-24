@@ -182,7 +182,7 @@ def test_printed_mesh_tells_the_coast_from_open_ocean() -> None:
 
     words = [line.split() for line in lines if line.startswith("    [")]
     assert [w[:3] for w in words] == [
-        ["[0]", "OPEN", "code=0"], ["[1]", "LAND", "code=0"], ["[2]", "MAINLAND", "code=1"],
+        ["[0]", "OPEN", "code=0"], ["[1]", "LAND", "code=0"], ["[2]", "ISLAND", "code=1"],
     ]
 
 
@@ -381,3 +381,12 @@ def test_published_file_with_weirs_keeps_its_codes_and_nodes() -> None:
 
     assert admesh.read_fort14(io.StringIO(text.getvalue())).equals(mesh, atol=1e-5)
     assert {int(seg.bc_type) for seg in mesh.boundaries if not seg.is_open} == {0, 3, 24}
+
+
+def test_rings_of_a_source_mesh_have_the_codes_too() -> None:
+    mesh = _bay()
+    rings = Domain.from_mesh(mesh).bc_segments
+
+    assert [int(ring.bc_type) for ring in rings] == [0, 1]
+    # They stay open: each node once.
+    assert all(len(np.unique(ring.node_ids)) == ring.node_ids.size for ring in rings)

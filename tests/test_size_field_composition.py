@@ -206,3 +206,50 @@ def test_output_shape_validation_from_contribution(pts):
     )
     with pytest.raises(ValueError, match="returned shape"):
         sf(pts)
+
+
+# ---------------------------------------------------------------------------
+# No builtins, missing bounds, repeated warnings
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("combine, expected", [(np.maximum.reduce, 0.4), (lambda v: np.mean(v, axis=0), 0.3)])
+def test_custom_combiner_without_builtins_sees_only_the_contributions(pts, combine, expected):
+    fields = [lambda p: np.full(len(p), 0.2), lambda p: np.full(len(p), 0.4)]
+    sf = compose_size_field(builtins=[], user_contribs=fields, combine=combine)
+    np.testing.assert_allclose(sf(pts), expected)
+
+
+@pytest.mark.parametrize("bad", [np.nan, -1.0, 0.0])
+@pytest.mark.parametrize("scale", [1.0, 1e-3, 1e3])
+def test_invalid_value_without_bounds_leaves_the_size_to_the_others(pts, bad, scale):
+    """It used to become 1.0, whatever the unit of the coordinates."""
+    broken = lambda p: np.where(p[:, 0] > 0.7, bad, 0.2 * scale)
+    sf = compose_size_field(builtins=[lambda p: np.full(len(p), 0.5 * scale)], user_contribs=[broken])
+    with pytest.warns(UserWarning, match="3 invalid"):
+        result = sf(pts)
+    np.testing.assert_allclose(result, scale * np.where(pts[:, 0] > 0.7, 0.5, 0.2))
+
+
+def test_invalid_low_value_with_only_hmax_becomes_hmax(pts):
+    sf = compose_size_field(builtins=[], user_contribs=[lambda p: np.zeros(len(p))], hmax=0.3)
+    with pytest.warns(UserWarning):
+        np.testing.assert_allclose(sf(pts), 0.3)
+
+
+def test_each_contribution_warns_once(pts):
+    """The solver calls the field at every step with another number of points."""
+
+    def first(p):
+        return np.full(len(p), np.nan)
+
+    def second(p):
+        return np.full(len(p), 9.0 if len(p) < 4 else 0.2)
+
+    sf = compose_size_field(builtins=[], user_contribs=[first, second], hmin=0.1, hmax=1.0)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for n in (5, 4, 3, 2, 1):
+            sf(pts[:n])
+    named = [next(n for n in ("first", "second") if n in str(w.message)) for w in caught]
+    assert named == ["first", "second"]

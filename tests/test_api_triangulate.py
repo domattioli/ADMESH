@@ -247,3 +247,26 @@ def test_on_iter_reports_progress() -> None:
     assert np.array_equal(mesh_with.elements, mesh_without.elements), (
         "Mesh elements differ between run with on_iter and without"
     )
+
+
+@pytest.mark.parametrize("h_max", [2.0, 50.0])
+@pytest.mark.parametrize("kind", ["square", "disk"])
+def test_far_too_large_h_max_says_so(kind: str, h_max: float) -> None:
+    """It used to raise a Qhull or NumPy error about its own arrays."""
+    if kind == "square":
+        domain = Domain(sdf=lambda p: np.max(np.abs(p - 0.5), axis=1) - 0.5, bbox=(0.0, 0.0, 1.0, 1.0))
+    else:
+        domain = Domain(sdf=lambda p: np.hypot(p[:, 0], p[:, 1]) - 0.4, bbox=(-0.4, -0.4, 0.4, 0.4))
+    with pytest.raises(ValueError, match="too coarse for this domain.*smaller h_max"):
+        admesh.triangulate(domain, h_max=h_max, boundary="free", quality_gate=(0.0, 0.0))
+
+
+def test_other_errors_of_the_solver_pass_through() -> None:
+    def broken(p):
+        if len(p) > 50:
+            raise ValueError("my own mistake")
+        return np.full(len(p), 0.1)
+
+    domain = Domain(sdf=lambda p: np.hypot(p[:, 0], p[:, 1]) - 1.0, bbox=(-1.0, -1.0, 1.0, 1.0))
+    with pytest.raises(ValueError, match="my own mistake"):
+        admesh.triangulate(domain, h_max=0.2, size_field=broken, quality_gate=(0.0, 0.0))
