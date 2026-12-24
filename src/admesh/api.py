@@ -305,6 +305,9 @@ class Domain:
         suitable for re-triangulation. The mesh may consist of several separate
         parts and its elements may turn either way; it is not modified.
 
+        Elements must not overlap. Where separate parts lie on top of each
+        other, points covered twice can come out as outside the domain.
+
         Parameters
         ----------
         mesh : Mesh
