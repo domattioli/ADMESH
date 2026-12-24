@@ -1,0 +1,15 @@
+#!/bin/bash
+# Usage: fullsuite <logdir> [fast|slow]   run from a checkout root with its venv active.
+# Two balanced, independent parts side by side in the two heavy slots.
+# fast: about 40 s. slow: about 2 min (one enpac test and one octree test take 1.7 to 1.9 min each).
+S=/tmp/claude-0/s/555865376264/scratchpad
+L=$1; M=${2:-fast}; mkdir -p "$L"; rm -f "$L"/a.log "$L"/b.log
+[ "$M" = slow ] && SEL=(-m slow) || SEL=()
+ls tests/test_*.py | sort > "$L/all.txt"
+P='test_octree\.py|test_octree_grid|test_bench_|test_medial'
+grep -E "$P" "$L/all.txt" > "$L/a.txt"; grep -vE "$P" "$L/all.txt" > "$L/b.txt"
+for h in a b; do
+  ( $S/heavy pytest $(cat "$L/$h.txt") -q "${SEL[@]}" --durations=5 -p no:cacheprovider > "$L/$h.log" 2>&1; echo "exit $?" >> "$L/$h.log" ) &
+done
+wait
+for h in a b; do grep -E "^(FAILED|ERROR)|passed|failed|no tests ran|^exit" "$L/$h.log"; done
