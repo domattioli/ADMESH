@@ -187,6 +187,116 @@ Source: the citation index OpenAlex, 39 works that cite the 2012 paper or the 20
 - **[doc]** The Neches River runs with DG-SWEM ([arXiv 2307.14302](https://arxiv.org/abs/2307.14302)) are not evidence of ADMESH use. The search excerpts say that the mesh was cut out of an existing ADCIRC mesh for Hurricane Harvey, and they do not mention ADMESH.
 - Public repositories: a code search for ADMESH together with fort.14 found only the OSU-CHIL repository and the operator's own. No outside project that imports `admesh2D` was found. Private use cannot be seen this way.
 
+## (c) What breaks
+
+### If we change the coast to 0 and close the rings
+
+The proposal was tried in a scratch copy: outer ring 0, islands 1, first node repeated. **[run]** The 20 test files that touch boundary segments gave 285 passed and 11 failed. The three groups of failures are:
+
+| Tests | Reason | What it means |
+|---|---|---|
+| `tests/test_description.py:97` and `:113` | expect code 1 on the coast | update the expected value |
+| `tests/test_structural_fuzz.py`, 4 cases, through the gate at line 92 | the check joins the last node to the first itself, so a repeated node gives an edge from a node to itself | **outside code that uses `np.roll` on `segment.node_ids` will see the same extra edge** |
+| `tests/test_api_triangulate.py`, 5 cases | the trial wrote plain integers, and the test wants a `BoundaryType` | caused by the trial, not by the proposal |
+
+Other effects:
+
+- **The name.** `BoundaryType(0)` is `OPEN`, so `print(mesh)` shows the coast as `OPEN` **[run]**, and code that tests `segment.bc_type == BoundaryType.OPEN` takes the coast for open ocean. `segment.is_open` stays correct.
+- **Comparisons.** `Mesh.equals` and the Valence comparison report the boundary of an old and a new mesh as different, once. Nodes and triangles do not change.
+- **Gmsh files.** The coast label changes from `mainland` to `bc0`, and islands with code 1 are still labelled `mainland`. The labels need new names, and the old labels must still be read.
+- **Gmsh files get better.** **[run]** Today each ring loses its closing edge in the `.msh` file: 46 lines for 48 boundary edges. With closed rings all 48 are written.
+- **SCHISM.** Its island lists must not repeat the first node. **[run]** CHILmesh 1.9.0 copies the repeated node into the SCHISM file (`41 0` and `9 1`). That is a change for CHILmesh, not for this repository.
+- **ADMESH+ v3.** **[source]** Its reader treats a closed external segment as a hole when the file also has an open boundary. This does not affect our output, which has no open boundary unless the caller declares one. A user who adds an open boundary must split the coast ring in any case.
+
+### If we change the code but do not close the rings
+
+This is worse than today for ADCIRC, DG-SWEM and dgswe. They close code 1 for us and do not close code 0. The last coast edge would have no boundary, without an error message in ADCIRC as far as the source shows.
+
+### If we do not change
+
+- ADMESH+ v3 reads our coast as a hole and finds no outline.
+- adcircpy, pyschism and OCSMesh list our coast as an interior boundary and find no land.
+- A SCHISM file made through CHILmesh marks the coast as an island, which its documentation forbids for runs with WWM.
+- A user who turns part of the ring into an open boundary, as `docs/DOMAIN_IO.md:34` tells them to, and keeps code 1 on the rest, gets a straight wall across the ocean mouth in ADCIRC and DG-SWEM **[inferred]**.
+- A plain serial ADCIRC run of an untouched file is **not** affected. This is the strongest argument against a change: the most common use works today, by way of the automatic closing.
+
+### Old files with code 1 on the coast
+
+Readers must still accept them, and they do. **[source]** The loaders here ignore the code since v1.1.0. **[run]** A file with codes 1 and 1 and a file with codes 0 and 1 and closed rings gave the same new mesh. A reader must not change the code by itself: 1 on the largest ring can also be a deliberate choice, and `read_fort14` then `to_fort14` should return what it was given.
+
+## (d) Recommendation
+
+**Change it. Write 0 on every outer ring and 1 on every island, and repeat the first node at the end of each ring. Make both changes in the same release.**
+
+Reasons:
+
+1. Both MATLAB versions that can be read write 0 and 1 with closed rings. The port is the exception. The only reason found in its source is its own description of 1 as "mainland boundary" (`boundary_types.py:33-34`), which is not what ADCIRC says.
+2. ADCIRC documents exactly this. The two codes give the same wall condition, so results of a correct serial run should not move **[inferred]**.
+3. Every tool that was found to branch on the code puts 0 on land and 1 on islands. No reader was found that needs 1 on the coast.
+
+Details to decide with the change:
+
+- **Tell coast from island by direction, not by order.** **[run]** A domain with two separate parts and one island gives rings with signed areas 100, 16 and -4. "First ring is the coast" would mark the second part as an island. A positive (counterclockwise) ring is a coast, a negative one is an island.
+- **Close the rings in the mesh, not only in the file.** Then the fort.14 file, the Gmsh file and `Mesh.boundaries` agree, and a file read back equals the mesh. The cost is the `np.roll` effect above. Do it in `triangulate()`, not in `_derive_boundary_segments()`: `Domain.from_mesh` and `loaders.py` use that function to build polygons and want open lists.
+- **Keep the numbers of the `BoundaryType` members.** They are public. Correct the descriptions, and print a land segment with code 0 as land. A new name for land code 0 cannot be a normal member, because Python would treat it as an alias of `OPEN`. The description of 20 is wrong too: ADCIRC defines it as "no normal flow", not "normal flux specified".
+- **20 and 21 instead of 0 and 1?** ADCIRC calls them "preferred", and one OceanMesh2D method uses 21 as its default. They change how the wall is applied, so they could change results. SCHISM output needs 0 and 1. Keep this as a possible later option.
+- **Islands in `description.py` have code 11, which is no slip.** That is a different wall condition from 1. It is a separate physical choice and should be decided separately. Recommended: 1, as in the other paths, unless no slip was intended.
+
+### Smallest set of files
+
+| File | Change |
+|---|---|
+| `src/admesh/api.py` | label and close the rings in `triangulate()` (lines 1519 and 1521), the comment at 1491, the label in `Mesh.__str__` (241-243) |
+| `src/admesh/boundary_types.py` | descriptions only |
+| `src/admesh/gmsh.py` | labels for land code 0 and for code 1; keep reading the old labels |
+| `src/admesh/description.py` | nothing for the coast; line 534 only if islands change from 11 to 1 |
+| `docs/DOMAIN_IO.md:34`, `docs/domain-description.md:43` | text that states code 1 on the coast |
+| `tests/test_description.py`, the gate behind `tests/test_structural_fuzz.py`, `tests/test_gmsh.py` (if labels change) | expected values |
+| one new test | outer 0, island 1, closed, for one part with an island and for two parts |
+
+No locked stage module, no reader and no file under `web/` changes. The browser app gets the change when its ADMESH package is updated.
+
+Fix first or together: the wrong node numbers after `Domain.from_mesh()` (fact 3 in section (a)). With that defect the registry path can still write a wrong coast, whatever its code.
+
+### Migration note (draft)
+
+> **Boundary codes in `fort.14` output changed.** `triangulate()` now writes ADCIRC code 0 on the outer coast (before: 1) and code 1 on islands (as before). Each ring now repeats its first node as its last node. Nodes and triangles are the same.
+>
+> - Old files still load. ADCIRC closes a code 1 ring itself, so an unedited old file still runs. Convert an old file if you add an open boundary to it, or if you use it with SCHISM, adcircpy, pyschism, OCSMesh or ADMESH+.
+> - If your code joins the last node of a segment to the first, for example with `np.roll`, drop the repeated node first.
+> - Use `segment.is_open` to find open ocean, not `segment.bc_type == BoundaryType.OPEN`. Code 0 on a land segment means mainland.
+
+**[run]** This converts an unedited file that an older `triangulate()` wrote. Do not use it on files with open boundaries or weirs:
+
+```python
+import dataclasses
+import numpy as np
+import admesh
+
+def signed_area(xy):
+    x, y = xy.T
+    return 0.5 * (x @ np.roll(y, -1) - y @ np.roll(x, -1))
+
+mesh = admesh.read_fort14("old.14")
+rings = []
+for seg in mesh.boundaries:
+    ids = seg.node_ids
+    code = 0 if signed_area(mesh.nodes[ids]) > 0 else 1   # counterclockwise = outer coast
+    if ids[0] != ids[-1]:
+        ids = np.append(ids, ids[0])
+    rings.append(admesh.BoundarySegment(node_ids=ids, bc_type=code, is_open=False))
+dataclasses.replace(mesh, boundaries=tuple(rings)).to_fort14("new.14")
+```
+
+## What could not be found or opened
+
+- The text of the 2014 writer: `SaveMesh14File.p` is compiled.
+- adcirc.org, wiki.adcirc.org, adcirc.github.io and gmd.copernicus.org: refused by the network of this session.
+- A paper that states the boundary codes of an ADMESH mesh used in a model run.
+- The number that SMS writes for its "Mainland" and "Island" types.
+- Line numbers for most files in other repositories. The links point to fixed commits instead.
+- ADCIRC, DG-SWEM, SCHISM and ADMESH+ were read, not run.
+
 [adcirc]: https://github.com/adcirc/adcirc/tree/452678ad5fe5e7657b79e333820833a17b316328
 [adc-flux]: https://github.com/adcirc/adcirc/blob/452678ad5fe5e7657b79e333820833a17b316328/docs/user_guide/model_configuration/boundary_conditions/flux_specified_boundaries.rst
 [adc-param]: https://github.com/adcirc/adcirc/blob/452678ad5fe5e7657b79e333820833a17b316328/docs/technical_reference/parameter_definitions/index.rst
