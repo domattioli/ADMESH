@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import admesh
+from admesh import _fast_sdf
 from admesh._stages import distmesh as port
 from admesh._stages import routine
 from admesh._stages.domains import ALL as MVP_DOMAINS
@@ -105,25 +106,19 @@ def test_user_distance_function_gets_the_ports_calls():
     assert all(np.array_equal(a, b) for a, b in zip(want, got))
 
 
-def test_polygon_domain_skips_distance_evaluations():
-    """The saving exists: without it the accelerated loop has no point."""
+def test_polygon_domain_skips_distance_evaluations(monkeypatch):
+    """Without this saving the accelerated loop has no point."""
     dom = _domain_from_polygon([COAST])
-    counts = []
-    for fd in (dom.sdf, lambda p: dom.sdf(p)):
-        n = [0]
-        kernel = accel._undecided_nodes
-
-        def spy(*a, n=n):
-            rows = kernel(*a)
-            n[0] += len(rows)
-            return rows
-
-        with pytest.MonkeyPatch.context() as m:
-            m.setattr(accel, "_undecided_nodes", spy)
-            p, _ = accel.distmesh2d(fd, None, 0.1, dom.bbox, COAST, niter=30)
-        counts.append(n[0])
-    assert 0 < counts[0] < 0.5 * 30 * len(p)
-    assert counts[1] == 0  # a wrapped function is not recognised, so nothing is skipped
+    kernel = _fast_sdf._grid_sdf_numba
+    points = []
+    monkeypatch.setattr(
+        _fast_sdf, "_grid_sdf_numba", lambda px, *a: (points.append(len(px)), kernel(px, *a))[1]
+    )
+    port.distmesh2d(dom.sdf, None, 0.1, dom.bbox, COAST, niter=30)
+    by_port = sum(points)
+    points.clear()
+    accel.distmesh2d(dom.sdf, None, 0.1, dom.bbox, COAST, niter=30)
+    assert 0 < sum(points) < 0.5 * by_port
 
 
 @pytest.mark.slow
