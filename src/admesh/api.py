@@ -728,11 +728,18 @@ def _medial_contribution(
     return _medial_leaf_lookup(tree, h_leaf), floor
 
 
-def _finite_sizes(fh: Callable, fill: float) -> Callable:
+# Limits on the seeding of a size field finer than ``h_max``. The solver
+# evaluates the size on a lattice of the smallest size, then compares every
+# node it keeps with every fixed point, at about 45 bytes per pair.
+_MAX_LATTICE_NODES = 2_000_000
+_MAX_SEED_PAIRS = 100_000_000
+
+
+def _finite_sizes(fh: Callable, fill: float, name: str) -> Callable:
     """Return ``fh`` with NaN, infinite and non-positive sizes set to ``fill``.
 
     One such value makes every force in the solver NaN, which leaves a mesh of
-    the boundary nodes alone.
+    the boundary nodes alone. Warns once, the first time it happens.
     """
     warned = False
 
@@ -745,10 +752,11 @@ def _finite_sizes(fh: Callable, fill: float) -> Callable:
         if not warned:
             warned = True
             warnings.warn(
-                f"triangulate: the size field gave {int(bad.sum())} NaN, infinite "
-                f"or non-positive value(s); using {fill:.6g} there.",
+                f"size field {name!r} produced {int(bad.sum())} invalid value(s) "
+                f"(NaN / infinite / non-positive) at {len(h)} points; "
+                f"using {fill:.6g} there",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
         return np.where(bad, fill, h)
 
@@ -765,28 +773,62 @@ def _at_least(fh: Callable, floor: float) -> Callable:
 
 
 def _smallest_size(
-    fh: Callable, sdf: Callable, bbox, points: np.ndarray, h0: float, step_min: float
-) -> float:
-    """Smallest value of ``fh`` inside the domain, found by sampling.
+    fh: Callable,
+    sdf: Callable,
+    bbox,
+    rings: list[np.ndarray],
+    n_fixed: int,
+    h0: float,
+    h_min: float | None,
+) -> tuple[float, float]:
+    """Smallest size ``fh`` asks for inside the domain, and the one to use.
 
-    Samples ``points`` and a lattice, and refines the lattice until its spacing
-    resolves the smallest size found (or reaches ``step_min``). The first
-    lattice has 2e4 points or the spacing ``h0``, whichever is finer; a dip
-    narrower than that spacing can be missed.
+    Samples the rings and a lattice, and refines the lattice until its spacing
+    resolves the smallest size found. The first lattice has 2e4 points or the
+    spacing ``h0``, whichever is finer; a dip narrower than that can be missed.
+
+    The two results differ when the size asked for would exceed
+    ``_MAX_LATTICE_NODES`` or ``_MAX_SEED_PAIRS``. The size to use is then the
+    smallest one within both limits, at most ``h0``.
     """
     x0, y0, x1, y1 = (float(v) for v in bbox)
-    smallest = float(np.min(fh(points))) if len(points) else np.inf
-    step = min(h0, float(np.sqrt((x1 - x0) * (y1 - y0) / 2e4)))
+    area = (x1 - x0) * (y1 - y0)
+    step_min = float(np.sqrt(area / _MAX_LATTICE_NODES))
+    asked = np.inf
+    step = max(min(h0, float(np.sqrt(area / 2e4))), step_min)
     while True:
-        step = max(step, step_min)
         X, Y = np.meshgrid(np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step))
         q = np.column_stack([X.ravel(), Y.ravel()])
-        q = q[np.asarray(sdf(q)).reshape(-1) < 0.0]
-        if len(q):
-            smallest = min(smallest, float(np.min(fh(q))))
-        if smallest >= step or step <= step_min:
-            return smallest
-        step = smallest
+        parts, ds = [q[np.asarray(sdf(q)).reshape(-1) < 0.0]], [np.empty(0)]
+        for r in rings:
+            d = np.roll(r, -1, axis=0) - r
+            length = np.linalg.norm(d, axis=1)
+            n = np.maximum(np.ceil(length / step), 1.0).astype(np.int64)
+            i = np.repeat(np.arange(len(r)), n)
+            k = np.arange(len(i)) - np.repeat(np.cumsum(n) - n, n)
+            parts.append(r[i] + (k / n[i])[:, None] * d[i])  # starts at the vertex
+            ds.append((length / n)[i])
+        h = np.asarray(fh(np.vstack(parts)), dtype=np.float64)
+        if not len(h):
+            return h0, h0
+        asked = min(asked, float(h.min()))
+        if asked >= step or step <= step_min:
+            break
+        step = max(asked, step_min)
+    if h_min is not None:
+        asked = max(asked, float(h_min))
+
+    h_in, h_ring = h[: len(parts[0])], h[len(parts[0]):]
+    ds_ring = np.concatenate(ds)
+
+    def pairs(size):
+        nodes = 2.0 / np.sqrt(3.0) * (step / np.maximum(h_in, size)) ** 2
+        return nodes.sum() * (n_fixed + (ds_ring / np.maximum(h_ring, size)).sum())
+
+    used = max(asked, step_min)
+    while used < h0 and pairs(used) > _MAX_SEED_PAIRS:
+        used *= 1.1
+    return asked, min(used, h0)
 
 
 def _split_collinear(p: np.ndarray, t: np.ndarray, tol: float = 1e-9) -> np.ndarray:
@@ -1035,11 +1077,19 @@ def triangulate(
     h_max : float or None
         Target maximum edge length. If None, defaults to bbox_diagonal / 20.
     h_min : float or None
-        Minimum edge length for size field composition.
+        Minimum edge length for size field composition. Without a size field
+        it does not refine: the target stays ``h_max`` or its default.
     size_field : callable or None
-        Pre-composed size field function.
+        Pre-composed size field function: target edge length at ``(N, 2)``
+        points. Sizes below ``h_max`` lower the initial lattice spacing of the
+        generator to the smallest size in the domain, but not below ``h_min``.
+        That size is found by sampling; a dip narrower than about 1/140 of the
+        bounding box can be missed. If it needs too much memory, a larger size
+        is used and a ``UserWarning`` names both. NaN, infinite and
+        non-positive sizes are replaced by ``h_max`` with a ``UserWarning``.
     user_contribs : tuple of callables
-        User-defined size field contributions.
+        User-defined size field contributions. Sizes below ``h_max`` work as
+        for ``size_field``.
     combine : callable
         Function to combine multiple size fields (default: np.minimum.reduce).
     background : str
@@ -1332,7 +1382,11 @@ def triangulate(
 
     _user_sized = size_field is not None or bool(user_contribs)
     if _user_sized:
-        fh = _finite_sizes(fh, _h_top)
+        fh = _finite_sizes(
+            fh, _h_top,
+            getattr(size_field, "__qualname__", repr(size_field))
+            if size_field is not None else "user_contribs",
+        )
 
     if channel_refine is True and size_field is not None:
         warnings.warn(
@@ -1394,8 +1448,6 @@ def triangulate(
         # The solver seeds a lattice of spacing ``h0`` and thins it by the size
         # field, so ``h0`` must not exceed the smallest size, or the mesh comes
         # out coarser than asked for everywhere.
-        _bb = port_domain.bbox
-        _h_limit = float(np.sqrt((_bb[2] - _bb[0]) * (_bb[3] - _bb[1]) / 2e6))
         _known = [
             np.asarray(r, dtype=np.float64).reshape(-1, 2)
             for r in (
@@ -1405,23 +1457,21 @@ def triangulate(
             )
             if r is not None and np.size(r)
         ]
-        _floor = _smallest_size(
-            fh, _sdf_of(domain), _bb,
-            np.vstack(_known) if _known else np.empty((0, 2)), h0, _h_limit,
+        _asked, _used = _smallest_size(
+            fh, _sdf_of(domain), port_domain.bbox, _known,
+            len(pfix) + sum(len(r) for r in _known), h0, h_min,
         )
-        if h_min is not None:
-            _floor = max(_floor, float(h_min))
-        if _floor < _h_limit:
-            warnings.warn(
-                f"triangulate: the size field goes down to {_floor:.3g}, which "
-                f"needs more than 2e6 lattice nodes; using {_h_limit:.3g} as the "
-                "smallest size. Pass h_min to set it.",
-                UserWarning,
-                stacklevel=2,
-            )
-            _floor = min(_h_limit, h0)
-        if _floor < h0:
-            h0 = _floor
+        if _asked < h0:
+            if _used > _asked:
+                warnings.warn(
+                    f"triangulate: the size field asks for sizes down to "
+                    f"{_asked:.3g}, which needs too much memory on this domain; "
+                    f"using {_used:.3g} as the smallest size. Pass h_min to "
+                    "choose it.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            h0 = _used
             fh = _at_least(fh, h0)
 
     if background == "octree":

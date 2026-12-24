@@ -6,12 +6,14 @@ edge length of each triangle with the size asked for at its centroid.
 """
 from __future__ import annotations
 
+import re
 import warnings
 
 import numpy as np
 import pytest
 
 import admesh
+from admesh import api
 from admesh.loaders import _domain_from_polygon
 
 SQUARE = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=float)
@@ -84,7 +86,9 @@ def test_invalid_sizes_are_replaced_with_one_warning(bad):
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         m = admesh.triangulate(_domain_from_polygon([SQUARE]), h_max=0.1, size_field=size, **KW)
-    assert len([x for x in w if "size field" in str(x.message)]) == 1
+    text = [str(x.message) for x in w if "size field" in str(x.message)]
+    assert len(text) == 1
+    assert int(re.search(r"produced (\d+) invalid value", text[0])[1]) > 100
     plain = admesh.triangulate(_domain_from_polygon([SQUARE]), h_max=0.1, **KW)
     np.testing.assert_array_equal(m.elements, plain.elements)
 
@@ -108,8 +112,26 @@ def test_plain_and_coarse_calls_keep_the_lattice_spacing(monkeypatch):
     assert seen == [0.2, 0.2, 0.2]
 
 
-def test_size_too_fine_for_the_lattice_warns():
-    domain = _domain_from_polygon([SQUARE])
-    with pytest.warns(UserWarning, match="lattice nodes"):
-        admesh.triangulate(domain, h_max=0.2, max_iter=1, **KW,
-                           size_field=lambda p: np.clip(np.abs(p[:, 0] - 0.5), 1e-6, 0.2))
+@pytest.mark.parametrize("limit, value", [("_MAX_SEED_PAIRS", 30_000), ("_MAX_LATTICE_NODES", 600)])
+def test_size_that_needs_too_much_memory_is_coarsened(monkeypatch, limit, value):
+    """The warning names the size asked for and the size used, and the mesh has it."""
+    monkeypatch.setattr(api, limit, value)
+    with pytest.warns(UserWarning, match="needs too much memory") as w:
+        m = admesh.triangulate(_domain_from_polygon([SQUARE]), h_max=0.1,
+                               size_field=lambda p: np.full(len(p), 0.02), **KW)
+    text = next(str(x.message) for x in w if "memory" in str(x.message))
+    used = float(re.search(r"down to 0\.02,.*using ([0-9.]+) as", text)[1])
+    assert 0.03 < used < 0.09
+    assert np.median(_edge_lengths(m)[0]) == pytest.approx(used, rel=0.1)
+
+
+def test_memory_guard_counts_the_nodes_kept_not_the_lattice():
+    """A small fine spot is cheap, although its lattice covers the whole domain."""
+    def spot(p):
+        return np.clip(0.002 + 0.3 * np.hypot(p[:, 0] - 0.5, p[:, 1] - 0.5), 0.002, 0.1)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        m = admesh.triangulate(_domain_from_polygon([SQUARE]), h_max=0.1, max_iter=30,
+                               size_field=spot, **KW)
+    assert _edge_lengths(m)[0].min() < 0.004
