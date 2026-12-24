@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Check the depth sign of old `.msh` files
 - **`.msh` files now hold depth, positive down, like `fort.14`.** ADMESH 1.2.0 and earlier wrote elevation, the opposite sign, while CHILmesh reads and writes depth. So 10 m of water became 10 m of land when a file went from one tool to the other. `Mesh.bathymetry` keeps its meaning: elevation, positive up.
   - What to do: read a `.msh` file with depths from ADMESH 1.2.0 or earlier with `read_msh(path, z="elevation")`. Without the argument, `read_msh` reads depth, and warns about a file that does not say its sign. New files say it in a `$Comments` section, which Gmsh and CHILmesh skip.
