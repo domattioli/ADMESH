@@ -12,7 +12,7 @@
 | ADCIRC I/O | `read_fort14`, `write_fort14`, `Mesh.to_fort14` | Round-trips nodes, elements, and boundary segments. `Fort14ParseError` reports line, expected, actual. |
 | Gmsh I/O | `read_msh`, `write_msh`, `Mesh.to_msh` | Gmsh 2.2 ASCII. Boundary labels map to `BoundaryType`. `GmshParseError` reports malformed input. |
 | Domain sources | `load_domain_from_{toml,json,fort14,registry}`, `list_available_domains` | A path or registry filename may also be passed to `triangulate()` directly. Formats in [DOMAIN_IO.md](../DOMAIN_IO.md). |
-| Quality metrics | `mesh_quality`, `right_iso_quality` | Equilateral and right-isosceles targets. |
+| Quality metrics | `mesh_quality`, `right_iso_quality`, `quality_measures` | Equilateral and right-isosceles targets. `quality_measures` prints skew quality and scaled Jacobian, to compare with other tools. |
 | Valence balancing | `balance_valence_triangles`, `compute_valence`, `get_valence_report` | Edge flipping toward degree-6 interior nodes, quality-guarded. |
 | Plotting (`[viz]`) | `Mesh.plot`, `Mesh.plot_quality`, `Mesh.plot_layers` | Delegates to CHILmesh. Returns a Matplotlib axis. |
 

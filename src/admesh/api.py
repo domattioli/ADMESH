@@ -375,7 +375,7 @@ class Mesh:
             qmean = float(self.quality.mean())
             qmax = float(self.quality.max())
             lines.append(
-                f"  quality:    min={qmin:.2f}, mean={qmean:.2f}, max={qmax:.2f}"
+                f"  quality:    min={qmin:.2f}, mean={qmean:.2f}, max={qmax:.2f} (radius ratio)"
             )
         else:
             lines.append("  quality:    not computed")

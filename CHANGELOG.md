@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `admesh.quality_measures(nodes, elements)` gives the skew quality and the scaled Jacobian of each triangle. `print` shows minimum, median, mean, the share below 0.3 and the number of broken triangles. Other mesh tools report the same two measures. `mesh_quality`, `Mesh.quality` and `quality_gate` do not change; `print(mesh)` now calls their measure "radius ratio".
+
 ### Fixed
 - `read_fort14` reads files that end after their elements, without a boundary section, and warns. The boundaries come from the edges of the mesh: coast 0, island 1. A file that ends inside its nodes, its elements or a boundary it has announced is still an error.
 - `read_fort14` accepts any integers as element ids, with a warning, and node numbers, counts and boundary codes written as `12.000000`. The mesh numbers its elements in the order of the file, as before.
