@@ -36,9 +36,9 @@ matlab -batch "run('scripts/export_matlab_fixtures.m')"   # refresh fixtures; ne
 
 ## Branches and governance
 
-The working branch is `development`. Releases go through a pull request from `development` to `main`. Never push directly to `main` and never force-push a shared branch. Feature branches need `CLAUDE_BRANCH_OVERRIDE=1`; check existing local and remote branches first and do not create duplicate task branches.
+The working branch is `development`. Releases go through a pull request from `development` to `main`. Never push directly to `main` and never force-push a shared branch. Name a feature branch `<type>/<slug>` (fix, feat, docs, chore, refactor, test), which needs no override; check existing local and remote branches first and do not create duplicate task branches.
 
-Downstream consumer of [`domattioli/DomI`](https://github.com/domattioli/DomI). Check `.domi-pin` drift at session start with `skills/sync-from-domi/scripts/check_pin.sh`.
+Downstream consumer of [`domattioli/DomI`](https://github.com/domattioli/DomI). Universal rules live in DomI `.claude/policies/`; there is no pin to check.
 
 ## Commit attribution (operator rule, 2026-10-01)
 
