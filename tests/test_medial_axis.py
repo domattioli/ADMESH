@@ -10,9 +10,16 @@ Analytic references:
 from __future__ import annotations
 
 import numpy as np
+import pytest
+from scipy import ndimage
 
-from admesh import domains
-from admesh.medial_axis import medial_distance_fmm
+from admesh import Domain, domains, triangulate
+from admesh._stages.distance import eval_sdf_grid
+from admesh.medial_axis import (
+    apply_medial_axis,
+    medial_axis_mask,
+    medial_distance_fmm,
+)
 
 
 def test_medial_distance_unit_disk() -> None:
@@ -61,3 +68,37 @@ def test_medial_distance_annulus_medial_ring_has_zero_dist() -> None:
     near_medial = (r > 0.69) & (r < 0.71) & np.isfinite(med)
     assert near_medial.any()
     assert med[near_medial].max() < 5.0 * delta
+
+
+def test_disk_without_a_medial_axis_is_not_refined() -> None:
+    """Thinning leaves no axis on a disk, and ``bwdist`` of nothing is ``Inf``.
+
+    ``MedialAxisFunction.m`` line 85 then gives ``h = hmax``. A unit disk is
+    wide everywhere, so the medial term must not change its mesh.
+    """
+    X, Y, D = eval_sdf_grid(domains.UNIT_DISK.fd, domains.UNIT_DISK.bbox, 0.05)
+    assert not medial_axis_mask(D, 0.05).any()
+    h = apply_medial_axis(
+        np.full_like(D, 0.2), D, 0.05, R=2.0, hmax=0.2, hmin=0.025
+    )
+    np.testing.assert_array_equal(h, 0.2)
+
+    disk = Domain(sdf=domains.UNIT_DISK.fd, bbox=domains.UNIT_DISK.bbox)
+    kwargs = {"h_max": 0.25, "h_min": 0.05, "seed": 0, "quality_gate": (0.0, 0.0)}
+    plain = triangulate(disk, **kwargs)
+    medial = triangulate(disk, medial_method="grid", **kwargs)
+    np.testing.assert_array_equal(medial.nodes, plain.nodes)
+    np.testing.assert_array_equal(medial.elements, plain.elements)
+
+
+@pytest.mark.parametrize("dom", [domains.UNIT_SQUARE, domains.L_SHAPE, domains.ANNULUS])
+def test_size_follows_the_matlab_formula_where_an_axis_exists(dom) -> None:
+    """``MedialAxisFunction.m`` lines 85-95, written out."""
+    delta, R, hmax, hmin = 0.025, 2.0, 0.2, 0.02
+    _, _, D = eval_sdf_grid(dom.fd, dom.bbox, delta)
+    axis = medial_axis_mask(D, delta)
+    assert axis.any()
+    mad = ndimage.distance_transform_edt(~axis) * delta
+    expected = np.minimum(np.clip((np.abs(D) + mad) / R, hmin, hmax), hmax)
+    h = apply_medial_axis(np.full_like(D, hmax), D, delta, R=R, hmax=hmax, hmin=hmin)
+    np.testing.assert_array_equal(h, expected)

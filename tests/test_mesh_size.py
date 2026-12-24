@@ -243,3 +243,80 @@ def test_build_h_bathymetry_disabled_without_scale() -> None:
     fh = build_h(dom, base=0.1, bathymetry=xyz)
     p = np.array([[0.0, 0.0], [0.4, 0.3]])
     np.testing.assert_allclose(fh(p), 0.1)
+
+
+# ---------------------- build_h parity with the MATLAB driver ----------------
+
+
+def _rect_domain(width: float, height: float) -> domains.Domain:
+    """Rectangle ``[0, width] x [0, height]``."""
+
+    def fd(p: np.ndarray) -> np.ndarray:
+        return np.maximum(
+            np.maximum(-p[:, 0], p[:, 0] - width),
+            np.maximum(-p[:, 1], p[:, 1] - height),
+        )
+
+    return domains.Domain(
+        name="rect", fd=fd, bbox=(0.0, 0.0, width, height),
+        fixed_points=np.empty((0, 2)),
+    )
+
+
+def _upwind_gradient(h: np.ndarray, delta: float) -> np.ndarray:
+    """``Delta`` of ``MeshSizeIterativeSolver.c``, on the inner grid cells."""
+    c = h[1:-1, 1:-1]
+    x_for = np.minimum((h[1:-1, 2:] - c) / delta, 0.0)
+    x_back = np.maximum((c - h[1:-1, :-2]) / delta, 0.0)
+    y_for = np.minimum((h[2:, 1:-1] - c) / delta, 0.0)
+    y_back = np.maximum((c - h[:-2, 1:-1]) / delta, 0.0)
+    return np.sqrt(x_for**2 + x_back**2 + y_for**2 + y_back**2)
+
+
+def test_build_h_limits_gradient_far_from_the_boundary() -> None:
+    """A depth step in open water must not make a jump in element size.
+
+    ``ADmeshRoutine.m`` line 228 passes the signed distance to the solver, so
+    every interior cell is limited, not only a band along the boundary.
+    """
+    width, height, base, g = 3.0, 2.0, 0.2, 0.2
+    dom = _rect_domain(width, height)
+
+    def depth(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return 50.0 + 45.0 * np.tanh((x - 1.5) / 0.05)
+
+    fh = build_h(dom, base=base, g=g, bathymetry=depth, bathy_scale=0.5)
+
+    delta = base / 4.0  # default spacing; hmax = base is a multiple of it
+    xs = np.arange(0.0, width + 0.5 * delta, delta)
+    ys = np.arange(0.0, height + 0.5 * delta, delta)
+    X, Y = np.meshgrid(xs, ys)
+    pts = np.column_stack([X.ravel(), Y.ravel()])
+    h = fh(pts).reshape(X.shape)
+    inside = dom.fd(pts).reshape(X.shape)[1:-1, 1:-1] < 0.0
+    assert h.min() < 0.5 * base, "the depth step must refine something"
+
+    # The solver stops when one sweep changes the grid by at most 1e-5 in
+    # total. A cell may then exceed g by its own last step, 2e-5 / delta, and
+    # by later steps of its neighbours, at most 1e-5 / delta.
+    residual = 3e-5 / delta
+    assert _upwind_gradient(h, delta)[inside].max() <= g + residual
+
+
+def test_build_h_gives_the_fine_size_at_the_edge_of_the_box() -> None:
+    """The end of a narrow channel is as fine as its middle.
+
+    ``CreateBackgroundGrid.m`` lines 42-45 pad the box by ``hmax``. Without
+    the padding the last grid line sits at x = 1.05, and every point beyond it
+    gets ``hmax``. The mesh solver asks for points just outside the domain too.
+    """
+    base = 0.2
+    fh = build_h(_rect_domain(1.06, 0.1), base=base, medial_scale=0.1)
+    middle = fh(np.array([[0.5, 0.05]]))[0]
+    assert middle == pytest.approx(base / 8.0)
+    at_the_end = np.array([
+        [1.056, 0.05],  # inside, past the last unpadded grid line
+        [1.07, 0.05],  # just outside the end
+        [0.5, -0.01], [0.5, 0.11], [-0.01, 0.05],  # outside the other sides
+    ])
+    assert fh(at_the_end).max() < 2.0 * middle
