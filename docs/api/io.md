@@ -1,7 +1,6 @@
 # I/O: ADCIRC `fort.14` and Gmsh
 
-Round-trip read and write for the ADCIRC v55 `fort.14` mesh format and the
-Gmsh 2.2 ASCII `.msh` format.
+ADMESH reads and writes ADCIRC v55 `fort.14` and Gmsh 2.2 ASCII `.msh`.
 
 ## Depth
 
@@ -11,8 +10,7 @@ in `.msh`. The readers and writers change the sign, so do not change it yourself
 CHILmesh uses the same sign in its files.
 
 - A new mesh takes its depths from `Domain.bathymetry`. `Domain.from_mesh` and
-  `load_domain_from_fort14` fill it from the old mesh, linear in each triangle. Use
-  `admesh.triangulate(domain, ...)` and the depths come along.
+  `load_domain_from_fort14` fill it from the old mesh, linear in each triangle.
 - `write_fort14` warns when a mesh has no depth, because the file then holds
   depth 0 at every node.
 - ADMESH 1.2.0 and earlier wrote elevation to `.msh`, the opposite sign. Files of
@@ -52,7 +50,12 @@ the first node. Nodes and triangles are the same. Such files still load, and
 `read_fort14` followed by `to_fort14` returns them unchanged. ADCIRC closes a
 ring with code 1 itself, so an unedited file still describes the same walls.
 
-Convert an old file if you add an open boundary to it, or if you use it with
+The conversion below also repairs a boundary section that holds the node numbers
+of another mesh, a fault of 1.2.0 and earlier. If `read_fort14` refuses the
+file, make the mesh again. For a `.msh` file use `read_msh` and `to_msh` in the
+same way, with `z="elevation"` in `read_msh` if the file has depths.
+
+Convert an old file before you add an open boundary to it, or before you use it with
 tools that tell coast from islands by the code, such as SCHISM with WWM,
 adcircpy, pyschism, OCSMesh or ADMESH+. Do not use this on files with open
 boundaries or weirs:
@@ -66,10 +69,9 @@ rings = admesh.mesh_boundaries(mesh.nodes, mesh.elements)
 dataclasses.replace(mesh, boundaries=rings).to_fort14("new.14")
 ```
 
-Your own code may need a change too. If it joins the last node of a segment to
-the first, for example with `np.roll(segment.node_ids, -1)`, drop the repeated
-node before that. The evidence behind the codes is in
-[the research note](../research/fort14-boundary-codes.md).
+If your own code joins the last node of a segment to the first, for example with
+`np.roll(segment.node_ids, -1)`, drop the repeated node before that. The evidence
+behind the codes is in [the research note](../research/fort14-boundary-codes.md).
 
 ## ADCIRC `fort.14`
 

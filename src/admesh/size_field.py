@@ -1,16 +1,4 @@
-"""Two-phase size-field composition (T041, T042).
-
-Phase 1 — built-in stages — always combined with ``np.minimum.reduce``
-(Constitution Principle I, non-negotiable: the faithful-port stack is
-numerically identical to MATLAB's ``MeshSizeFunction``).
-
-Phase 2 — user contributions — combined with the Phase-1 result via a
-caller-chosen reduction (default: elementwise minimum).
-
-User contributions whose output contains NaN, ``≤ 0``, or ``> hmax``
-values are clamped to ``[hmin, hmax]`` and a :class:`UserWarning`
-names the offending callable and the affected count.
-"""
+"""Combine size fields and limit their gradient."""
 
 from __future__ import annotations
 
@@ -101,26 +89,25 @@ def compose_size_field(
     hmin: float | None = None,
     hmax: float | None = None,
 ) -> SizeFieldFn:
-    """Return a closure that evaluates the two-phase size field at points.
+    """Return a function that evaluates the combined size field at points.
 
     Parameters
     ----------
     builtins
-        Phase-1 built-in stages — wrapped faithful-port functions
-        (curvature, medial axis, bathymetry, tide, etc.). Always
-        combined with ``np.minimum.reduce`` regardless of ``combine``.
+        Size functions that are always combined by their minimum, whatever
+        ``combine`` is.
     user_contribs
-        Phase-2 user-supplied contributions. Each is sanitized against
-        ``hmin``/``hmax`` (NaN, non-positive, out-of-range values
-        clamped with a :class:`UserWarning`, once per contribution).
+        Your size functions. NaN, non-positive and out-of-range values are
+        clamped to ``hmin`` and ``hmax`` with a :class:`UserWarning`, once per
+        function.
     combine
-        Phase-2 reduction: takes a list of ``(N,)`` arrays, returns
-        ``(N,)``. Default ``np.minimum.reduce`` (refinement-only). The first
-        array is the Phase-1 result; without ``builtins`` the list holds the
-        user contributions alone.
+        Takes a list of ``(N,)`` arrays and returns ``(N,)``. Default
+        ``np.minimum.reduce``, which can only refine. The first array is the
+        minimum of ``builtins``; without ``builtins`` the list holds the user
+        contributions alone.
     hmin, hmax
-        Optional clamp bounds applied to user contributions before
-        Phase 2 combination. ``None`` disables clamping on that side.
+        Bounds for the user contributions. ``None`` means no bound on that
+        side.
 
     Returns
     -------

@@ -6,8 +6,7 @@ labels: "Executive: Needs-Input"
 ---
 
 <!--
-Use this template when you need @domattioli to act before work can continue.
-Fill in the block below — the daily digest searches for it.
+Fill in the block below. The daily digest searches for it.
 -->
 
 <!-- attention-request

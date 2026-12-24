@@ -43,7 +43,7 @@ nav:
       - Mesh + Domain: api/types.md
       - I/O: api/io.md
       - Size fields: api/size_field.md
-      - Quality + smoothing: api/quality.md
+      - Quality: api/quality.md
       - Domain loaders: api/loaders.md
       - Valence balancing: api/valence.md
   - Project:

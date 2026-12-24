@@ -20,8 +20,6 @@ person or a language model can write, for example::
 a caller-supplied provider that turns text into a description. ADMESH ships no
 provider and makes no network call here. The format reference is
 ``docs/domain-description.md``.
-
-This is an API-layer module, not a MATLAB port.
 """
 
 from __future__ import annotations
@@ -170,10 +168,7 @@ def _show(value: object) -> str:
 
 
 def _snap(points: np.ndarray) -> np.ndarray:
-    """Round to the micrometre that fort.14 stores.
-
-    10 km and 10000 m then give the same coordinates to the last bit.
-    """
+    """Round to a micrometre, so that 10 km and 10000 m give the same coordinates to the last bit."""
     return np.round(points, 6) + 0.0  # + 0.0 turns -0.0 into 0.0
 
 
@@ -516,7 +511,7 @@ def mesh_from_description(data: dict[str, Any]) -> Mesh:
     -----
     Without ``h_min`` every edge is close to ``h_max``. With it, edges shrink
     towards ``h_min`` where the water is narrow (``channel_refine=True``). The
-    advisory quality gate of :func:`admesh.triangulate` is off here, because a
+    quality gate of :func:`admesh.triangulate` is off here, because a
     sharp corner in the outline limits quality; look at ``mesh.quality``. For
     other options, pass ``compile_description(data).domain`` to
     :func:`admesh.triangulate`.
