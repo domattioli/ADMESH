@@ -1370,9 +1370,10 @@ def triangulate(
         Build a channel-aware size field (``build_h`` with medial-axis and
         curvature terms, then ``limit_gradient`` with g=0.2) so narrow
         channels get interior nodes. ``h_max`` (or its default) is the upper
-        size; the lower size is ``h_max / 8`` and also becomes the initial
-        lattice spacing. Off by default (``None`` or ``False``): fixed mode
-        meshes at uniform ``h_max``. Pass ``True`` to turn it on; it applies
+        size; the lower size is ``h_max / 8``. The initial lattice has the
+        spacing of the smallest size in the field. Off by default (``None``
+        or ``False``): fixed mode meshes at uniform ``h_max``. Pass ``True``
+        to turn it on; it applies
         only when no ``size_field``, ``user_contribs`` or ``medial_method``
         is given. ``True`` with a user ``size_field`` is ignored with a
         ``UserWarning``. If the estimated grid or lattice is too large
@@ -1667,9 +1668,8 @@ def triangulate(
             hmin=_hmin_c, hmax=_hmax_c,
         )
         fh = limit_gradient(_h, tuple(port_domain.bbox), g=0.2)
-        h0 = _hmin_c
 
-    if _user_sized:
+    if _user_sized or (_cr and not _cr_defer):
         # The solver seeds a lattice of spacing ``h0`` and thins it by the size
         # field, so ``h0`` must not exceed the smallest size, or the mesh comes
         # out coarser than asked for everywhere.

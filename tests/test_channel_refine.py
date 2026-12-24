@@ -100,3 +100,63 @@ def test_opt_in_runs_positive_area():
     area = 0.5 * ((q[:, 1, 0] - q[:, 0, 0]) * (q[:, 2, 1] - q[:, 0, 1])
                   - (q[:, 2, 0] - q[:, 0, 0]) * (q[:, 1, 1] - q[:, 0, 1]))
     assert (np.abs(area) > 1e-12).all()
+
+
+@pytest.mark.parametrize("kind", ["polygon", "sdf"])
+def test_free_boundary_without_a_channel_is_not_refined(kind):
+    """A disk has no channel, so its size field is ``h_max`` everywhere."""
+    if kind == "polygon":
+        a = np.linspace(0.0, 2.0 * np.pi, 65)[:-1]
+        dom = _domain_from_polygon([np.column_stack([np.cos(a), np.sin(a)])])
+    else:
+        dom = admesh.Domain(sdf=lambda p: np.hypot(p[:, 0], p[:, 1]) - 1.0,
+                            bbox=(-1.0, -1.0, 1.0, 1.0))
+    on, off = (
+        admesh.triangulate(dom, h_max=0.2, seed=0, boundary="free",
+                           quality_gate=(0, 0), channel_refine=refine)
+        for refine in (True, False)
+    )
+    assert len(on.nodes) == len(off.nodes)  # 88; it was 5793
+
+
+def test_free_boundary_follows_the_channel_field():
+    """The channel is resolved, and the squares beside it stay coarse."""
+    dom = _dom()
+    m = admesh.triangulate(dom, h_max=0.25, seed=0, boundary="free",
+                           quality_gate=(0, 0), channel_refine=True)
+    p = m.nodes[m.elements]
+    size = np.linalg.norm(p - np.roll(p, 1, axis=1), axis=2).mean(axis=1)
+    x, y = p.mean(axis=1).T
+    assert np.median(size[(x > 1.1) & (x < 1.9)]) < 0.06
+    assert np.median(size[(np.abs(x - 0.5) < 0.2) & (np.abs(y - 0.5) < 0.2)]) > 0.1
+
+
+@pytest.mark.parametrize("boundary", ["free", "fixed"])
+def test_lattice_starts_at_the_smallest_size_of_the_field(boundary, monkeypatch):
+    """Coarser would lose the channel, finer would refine the whole domain."""
+    seen = {}
+
+    def stop(port_domain, h0, fh, opts):
+        seen.update(h0=h0, fh=fh)
+        raise RuntimeError("stop before the solver")
+
+    monkeypatch.setattr(admesh.api, "_solve", stop)
+    # Without this the field is cut off at the spacing under test.
+    monkeypatch.setattr(admesh.api, "_at_least", lambda fh, floor: fh)
+    dom = _dom()
+    with pytest.raises(RuntimeError, match="stop before"):
+        admesh.triangulate(dom, h_max=0.25, seed=0, boundary=boundary,
+                           quality_gate=(0, 0), channel_refine=True)
+    x, y = np.meshgrid(np.linspace(0, 3, 1201), np.linspace(0, 1, 401))
+    p = np.column_stack([x.ravel(), y.ravel()])
+    smallest = float(np.min(seen["fh"](p[np.asarray(dom.sdf(p)) < 0.0])))
+    assert smallest < 0.25 / 4
+    assert 0.95 * smallest <= seen["h0"] <= 1.05 * smallest
+
+
+def test_free_boundary_keeps_the_memory_limit(monkeypatch):
+    monkeypatch.setattr(admesh.api, "_MAX_LATTICE_NODES", 2000)
+    with pytest.warns(UserWarning, match="needs too much memory"):
+        m = admesh.triangulate(_dom(), h_max=0.25, seed=0, boundary="free",
+                               quality_gate=(0, 0), channel_refine=True)
+    assert len(m.elements) > 0
