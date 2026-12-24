@@ -12,6 +12,8 @@ from typing import Callable
 
 import numpy as np
 
+from admesh._fast_sdf import polygon_of
+
 #: Halvings of an edge before the search gives up: gaps down to 1/4096 of it are seen.
 _HALVINGS = 11
 
@@ -100,8 +102,8 @@ def covered_share(nodes: np.ndarray, elements: np.ndarray, sdf: Callable, bbox) 
     p = nodes[elements]
     u, v = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]
     area = 0.5 * np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]).sum()
-    rings = getattr(sdf, "rings", None)
-    domain = _polygon_area(rings) if rings is not None else None
+    polygon = polygon_of(sdf)
+    domain = _polygon_area(polygon.rings) if polygon is not None else None
     if domain is None:
         n = 200
         x, y = np.meshgrid(x0 + (np.arange(n) + 0.5) * (x1 - x0) / n, y0 + (np.arange(n) + 0.5) * (y1 - y0) / n)

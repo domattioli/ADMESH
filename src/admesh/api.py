@@ -17,6 +17,7 @@ import dataclasses
 import functools
 import math
 import os
+import sys
 import traceback
 import warnings
 from dataclasses import dataclass, field
@@ -180,15 +181,28 @@ def _check_node_ids(mesh: Mesh, where: str) -> None:
         )
 
 
+def _warn_caller(message: str) -> None:
+    """Give a ``UserWarning`` at the line outside ADMESH that led here."""
+    level, frame = 2, sys._getframe(1)
+    while frame.f_back is not None and frame.f_globals.get("__name__", "").split(".")[0] == "admesh":
+        level, frame = level + 1, frame.f_back
+    warnings.warn(message, UserWarning, stacklevel=level)
+
+
+def _warn_missing_depth(depth: np.ndarray | None, where: str) -> None:
+    """Warn if some depths are not a finite number, which a tide model does not accept."""
+    missing = 0 if depth is None else int(np.count_nonzero(~np.isfinite(depth)))
+    if missing:
+        _warn_caller(f"{where}: {missing} of {len(depth)} nodes have a depth that is not a finite number.")
+
+
 def _warn_land_data_lost(mesh: Mesh, step: str, result: str) -> None:
     """Warn the caller of ``step`` if ``mesh`` has weir, pipe or periodic data."""
     codes = sorted({int(seg.bc_type) for seg in mesh.boundaries if seg._has_land_data()})
     if codes:
-        warnings.warn(
+        _warn_caller(
             f"{step} drops the paired nodes, heights and coefficients of weir, pipe and periodic "
-            f"boundaries (IBTYPE {', '.join(map(str, codes))}). {result} does not contain them.",
-            UserWarning,
-            stacklevel=3,
+            f"boundaries (IBTYPE {', '.join(map(str, codes))}). {result} does not contain them."
         )
 
 
@@ -556,18 +570,7 @@ class Domain:
         # distance to the ring boundary). Replaced a per-point in_polygon
         # test plus a KD-tree over a diag/500 resample of the rings, which
         # was ~9x slower and off by up to ~diag/1000 near the coast.
-        import shapely
-
-        _poly = _polygon_from_rings([mesh.nodes[seg.node_ids] for seg in bc_segments])
-        shapely.prepare(_poly)
-        _bnd = _poly.boundary
-        shapely.prepare(_bnd)
-
-        def sdf(points: np.ndarray) -> np.ndarray:
-            pts = np.asarray(points, dtype=np.float64).reshape(-1, 2)
-            dist = shapely.distance(shapely.points(pts), _bnd)
-            inside = shapely.contains_xy(_poly, pts[:, 0], pts[:, 1])
-            return np.where(inside, -dist, dist)
+        sdf = _shapely_sdf([mesh.nodes[seg.node_ids] for seg in bc_segments])
 
         if getattr(mesh, "bathymetry", None) is not None:
             from admesh._depth import mesh_interpolator
@@ -623,6 +626,26 @@ def _polygon_from_rings(rings: "list[np.ndarray]") -> "Polygon | MultiPolygon":
         ]
         holes[around[-1] if around else parts[0]].append(rings[k])
     return MultiPolygon([Polygon(rings[k], holes[k]) for k in parts])
+
+
+def _shapely_sdf(rings: "list[np.ndarray]") -> Callable[[np.ndarray], np.ndarray]:
+    """Signed distance to the polygon of a mesh, from its directed boundary rings."""
+    import shapely
+
+    from admesh._fast_sdf import mark_polygon
+
+    poly = _polygon_from_rings(rings)
+    shapely.prepare(poly)
+    line = poly.boundary
+    shapely.prepare(line)
+
+    def sdf(points: np.ndarray) -> np.ndarray:
+        pts = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+        dist = shapely.distance(shapely.points(pts), line)
+        inside = shapely.contains_xy(poly, pts[:, 0], pts[:, 1])
+        return np.where(inside, -dist, dist)
+
+    return mark_polygon(sdf, rings, lambda origin: _shapely_sdf([r - origin for r in rings]))
 
 
 # ---------------------------------------------------------------------------
@@ -842,13 +865,27 @@ def mesh_boundaries(nodes: np.ndarray, elements: np.ndarray) -> tuple[BoundarySe
     -------
     tuple[BoundarySegment, ...]
         One segment per ring, the largest first.
+
+    Raises
+    ------
+    ValueError
+        If the boundary edges do not form closed rings, because triangles are
+        listed twice or lie on top of each other.
     """
     from admesh.loaders import _counterclockwise
 
     mesh = _counterclockwise(
         Mesh(nodes=np.asarray(nodes, dtype=np.float64), elements=np.asarray(elements, dtype=np.int64))
     )
-    return _coast_and_islands(_derive_boundary_segments(mesh.elements, mesh.nodes), mesh.nodes)
+    rings = _derive_boundary_segments(mesh.elements, mesh.nodes)
+    pairs = np.sort(np.concatenate([mesh.elements[:, k] for k in ([0, 1], [1, 2], [2, 0])]), axis=1)
+    count = np.unique(pairs, axis=0, return_counts=True)[1]
+    if (count > 2).any() or sum(len(ring.node_ids) for ring in rings) != (count == 1).sum():
+        raise ValueError(
+            "mesh_boundaries: the boundary edges do not form closed rings; "
+            "some triangles are listed twice or lie on top of each other"
+        )
+    return _coast_and_islands(rings, mesh.nodes)
 
 
 def _coast_and_islands(
@@ -1355,6 +1392,42 @@ def _translated_on_iter(on_iter: Callable, origin: np.ndarray) -> Callable:
     return g
 
 
+def _depth_in_rings(rings: list[np.ndarray]) -> np.ndarray:
+    """For each ring, the number of other rings around it."""
+    import shapely
+
+    polygons = [shapely.make_valid(shapely.Polygon(r)) for r in rings]
+    x, y = np.array([shapely.get_coordinates(p.representative_point())[0] for p in polygons]).T
+    area = shapely.area(polygons)
+    # Rings do not cross, so of two around one point the larger holds the smaller.
+    return sum((shapely.contains_xy(p, x, y) & (a > area)).astype(int) for p, a in zip(polygons, area))
+
+
+def _keep_nested(old: list[np.ndarray], new: list[np.ndarray], which: list[int], where: str) -> list[np.ndarray]:
+    """Drop the thinned rings that no longer lie in the ring that held them, with a warning.
+
+    ``new[k]`` is what is left of ``old[which[k]]``. A ring bounds water or land
+    by the number of rings around it. If a cape is cut off, an island behind it
+    lies outside the coast and would turn into a separate piece of water.
+    """
+    before = _depth_in_rings(old)[which]
+    dropped = 0
+    while len(new) > 1:
+        around = _depth_in_rings(new)
+        changed = 1 + np.flatnonzero((around - before)[1:] % 2)
+        if not changed.size:
+            break
+        k = int(changed[np.argmin(around[changed])])  # the outermost, whose loss may put the others right
+        new, before, dropped = new[:k] + new[k + 1:], np.delete(before, k), dropped + 1
+    if dropped:
+        warnings.warn(
+            f"{where} cuts away the coast around {dropped} ring(s); dropped them.",
+            UserWarning,
+            stacklevel=3,
+        )
+    return new
+
+
 def _translate_domain(domain: Domain, origin: np.ndarray, exact: bool = False) -> Domain:
     """Copy of an API or port ``Domain`` with its coordinates relative to ``origin``.
 
@@ -1362,22 +1435,21 @@ def _translate_domain(domain: Domain, origin: np.ndarray, exact: bool = False) -
     The solver takes the direction to the boundary from differences over 1.5e-8
     times the element size, which drown in the rounding of large coordinates.
     """
-    from admesh._fast_sdf import fast_sdf
+    from admesh._fast_sdf import mark_polygon, polygon_of
 
     x0, y0 = (float(v) for v in origin)
     b = domain.bbox
     new: dict[str, object] = {"bbox": (b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0)}
     for name in ("sdf", "fd", "bathymetry"):
         fn = getattr(domain, name, None)
-        rings = getattr(fn, "rings", None)
-        if rings is not None:
-            rings = [np.asarray(r, dtype=np.float64) - origin for r in rings]
-        if rings is not None and exact:
-            new[name] = fast_sdf(rings)
+        polygon = None if fn is None else polygon_of(fn)
+        if polygon is not None and exact:
+            new[name] = polygon.rebuild(origin)
         elif fn is not None:
             new[name] = moved = _translated(fn, origin)
-            if rings is not None:
-                moved.rings = rings  # type: ignore[attr-defined]
+            if polygon is not None:
+                rings, rebuild = polygon.rings, polygon.rebuild
+                mark_polygon(moved, [r - origin for r in rings], lambda more, build=rebuild: build(origin + more))
     for name in ("pfix", "pts", "fixed_points", "boundary_polygon"):
         v = getattr(domain, name, None)
         if v is not None and np.size(v):
@@ -1420,9 +1492,11 @@ def _raised_by_admesh(err: BaseException) -> bool:
     return bool(own) and own[-1] == "admesh"
 
 
-def _too_coarse(h0: float, seeded: bool) -> ValueError:
+def _too_coarse(h0: float, seeded: bool, thinned: bool = False) -> ValueError:
     """The error for a call whose nodes inside the domain make no triangle."""
     hint = " or pass other initial_points" if seeded else ""
+    if thinned:
+        hint += ", or a smaller simplify"
     return ValueError(
         f"triangulate: the element size {h0:.6g} is too coarse for this domain, too few "
         f"nodes fall inside it. Use a smaller h_max{hint}. If that does not help, the domain "
@@ -1695,6 +1769,9 @@ def triangulate(
 
     if not isinstance(domain, (_PortDomain, Domain)):
         domain = _load_domain_from_source(domain)
+
+    # Evaluated on the finished mesh, in the coordinates of the caller.
+    elevation = domain.bathymetry if isinstance(domain, Domain) else None
 
     # Far from the coordinate origin, mesh relative to a local origin.
     _h_ref = float(h_max) if h_max is not None else _bbox_diag(domain.bbox) / 20.0
@@ -2022,7 +2099,10 @@ def triangulate(
             for r in (getattr(domain, "holes", None) or ())
         ]
         if simplify is not None:
+            from admesh._fast_sdf import fast_sdf, polygon_of
+
             _new = []
+            _which = []  # index in _rings of each ring in _new
             _dropped = 0
             for _i, _r in enumerate(_rings):
                 _s = _simplify_ring(_r, float(simplify))
@@ -2036,6 +2116,7 @@ def triangulate(
                     _dropped += 1
                     continue
                 _new.append(_s)
+                _which.append(_i)
             if _dropped:
                 warnings.warn(
                     f"triangulate: simplify={simplify:g} collapsed {_dropped} "
@@ -2043,12 +2124,11 @@ def triangulate(
                     UserWarning,
                     stacklevel=2,
                 )
-            if getattr(_sdf, "rings", None) is not None and sum(map(len, _new)) < sum(map(len, _rings)):
+            if polygon_of(_sdf) is not None and sum(map(len, _new)) < sum(map(len, _rings)):
                 # The mesh ends at the thinned rings, so the distance must too.
                 # With the old outline a cut corner of an island counted as land,
                 # and the whole mesh could be taken for the outside.
-                from admesh._fast_sdf import fast_sdf
-
+                _new = _keep_nested(_rings, _new, _which, f"triangulate: simplify={simplify:g}")
                 _sdf = fast_sdf(_new)
             _rings = _new
         else:
@@ -2150,7 +2230,7 @@ def triangulate(
             )
 
     if not len(elements):
-        raise _too_coarse(h0, initial_points is not None)
+        raise _too_coarse(h0, initial_points is not None, thinned=simplify is not None)
     if ring_nodes is None:
         _warn_free_boundary(nodes, elements, _sdf, port_domain.bbox, _origin)
     if balance_valence:
@@ -2216,16 +2296,19 @@ def triangulate(
         boundaries = _coast_and_islands(_derive_boundary_segments(elements, nodes), nodes)
 
     depth = None
-    if api_domain is not None and api_domain.bathymetry is not None:
-        depth = np.asarray(api_domain.bathymetry(nodes), dtype=np.float64)
+    if _origin is not None:
+        nodes = nodes + _origin
+    if elevation is not None:
+        depth = np.asarray(elevation(nodes), dtype=np.float64)
         if depth.shape != (len(nodes),):
             raise ValueError(
                 f"triangulate: Domain.bathymetry must return one value per point, "
                 f"got shape {depth.shape} for {len(nodes)} points"
             )
+        _warn_missing_depth(depth, "triangulate")
 
     return Mesh(
-        nodes=nodes if _origin is None else nodes + _origin,
+        nodes=nodes,
         elements=elements,
         boundaries=boundaries,
         bathymetry=depth,

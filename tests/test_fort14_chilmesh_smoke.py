@@ -23,6 +23,7 @@ Keep both: they cover different failure modes.
 
 from __future__ import annotations
 
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -120,7 +121,8 @@ def test_the_adapter_gives_what_chilmesh_reads_from_the_file(tmp_path):
     mesh = _deep_mesh()
     write_fort14(mesh, tmp_path / "m.14")
     read = chilmesh.CHILmesh.read_from_fort14(tmp_path / "m.14")
-    made = to_chilmesh(mesh)
+    # CHILmesh reads the open boundaries first, in whatever order the mesh has them.
+    made = to_chilmesh(replace(mesh, boundaries=mesh.boundaries[::-1]))
     np.testing.assert_allclose(made.points, read.points)
     assert made.boundaries_present == read.boundaries_present
     assert len(made.boundary_segments) == len(read.boundary_segments) == 2

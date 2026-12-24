@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import BoundarySegment, Mesh, _check_node_ids, _warn_land_data_lost
+from admesh.api import BoundarySegment, Mesh, _check_node_ids, _warn_land_data_lost, _warn_missing_depth
 from admesh.boundary_types import BoundaryType
 from admesh.fort14 import _open_text
 
@@ -239,8 +239,11 @@ def read_msh(
             line = line.strip()
             if not line:
                 continue
-            marked |= line == _DEPTH_MARK
-            if line == "$MeshFormat":
+            if line == "$Comments":
+                while line != "$EndComments":
+                    line = cursor.next_line("$EndComments").strip()
+                    marked |= line == _DEPTH_MARK
+            elif line == "$MeshFormat":
                 hdr = cursor.next_line("version_number file_type data_size").split()
                 if not hdr or not hdr[0].startswith("2"):
                     raise cursor.fail("ASCII format 2.x header", " ".join(hdr))
@@ -496,6 +499,7 @@ def write_msh(
         raise ValueError(f"precision must be ≥ 1, got {precision}")
     _check_node_ids(mesh, "write_msh")
     _warn_land_data_lost(mesh, "write_msh", "The .msh file")
+    _warn_missing_depth(mesh.bathymetry, "write_msh")
 
     bathy = (
         mesh.bathymetry

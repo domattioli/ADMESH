@@ -412,6 +412,13 @@ def test_mesh_boundaries_labels_a_mesh_as_triangulate_does() -> None:
         assert dataclasses.replace(mesh, boundaries=rings).equals(mesh)
 
 
+def test_mesh_boundaries_refuses_triangles_on_top_of_each_other() -> None:
+    mesh = _bay()
+    on_coast = next(t for t in mesh.elements if np.isin(t, mesh.boundaries[0].node_ids).sum() == 2)
+    with pytest.raises(ValueError, match="do not form closed rings"):
+        admesh.mesh_boundaries(mesh.nodes, np.vstack([mesh.elements, on_coast]))
+
+
 def test_published_file_with_weirs_keeps_its_codes_and_nodes() -> None:
     source = Path(__file__).parent / "fixtures/fort14/adcirc_examples/wetting_and_drying_test.14"
     mesh, text = admesh.read_fort14(source), io.StringIO()

@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
-from admesh.api import _LAND_COLUMNS, BoundarySegment, Mesh, _check_node_ids, _LandColumns
+from admesh.api import _LAND_COLUMNS, BoundarySegment, Mesh, _check_node_ids, _LandColumns, _warn_caller, _warn_missing_depth
 from admesh.boundary_types import BoundaryType
 from admesh.share_hint import maybe_log_share_hint
 
@@ -503,20 +503,20 @@ def write_fort14(
     Warns
     -----
     UserWarning
-        If the mesh has no depth. The file then has depth 0 at every node, which
-        a tide model accepts as it is.
+        If ``mesh.bathymetry`` is not set. The file then has depth 0 at every
+        node, which a tide model accepts as it is. Also if a depth is NaN or
+        infinite; it is written as it is.
     """
     if precision < 1:
         raise ValueError(f"precision must be ≥ 1, got {precision}")
 
     _check_node_ids(mesh, "write_fort14")
     if mesh.bathymetry is None:
-        warnings.warn(
-            "write_fort14: the mesh has no depth, so the file has depth 0 at every node. "
-            "Set Mesh.bathymetry (elevation, positive up) before a model run.",
-            UserWarning,
-            stacklevel=2,
+        _warn_caller(
+            "write_fort14: Mesh.bathymetry is not set, so the file has depth 0 at every node. "
+            "Set it (elevation, positive up) before a model run."
         )
+    _warn_missing_depth(mesh.bathymetry, "write_fort14")
     open_segs = [s for s in mesh.boundaries if s.is_open]
     land_segs = [s for s in mesh.boundaries if not s.is_open]
     bathy = (

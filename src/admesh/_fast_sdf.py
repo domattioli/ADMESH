@@ -11,7 +11,7 @@ Falls back to a pruned-tree NumPy implementation (or brute-force NumPy) if Numba
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Callable, NamedTuple
 
 import numpy as np
 
@@ -514,6 +514,30 @@ if _HAVE_NUMBA:
         return out
 
 
+class PolygonOf(NamedTuple):
+    """What a distance function to a polygon says about itself, for :func:`admesh.triangulate`."""
+
+    owner: Callable
+    rings: list[np.ndarray]
+    rebuild: Callable[[np.ndarray], Callable]  # origin -> the same distance in coordinates relative to it
+
+
+def mark_polygon(sdf: Callable, rings: list[np.ndarray], rebuild: Callable) -> Callable:
+    """Note on ``sdf`` that it is the distance to ``rings``; return it."""
+    sdf._polygon = PolygonOf(sdf, rings, rebuild)  # type: ignore[attr-defined]
+    return sdf
+
+
+def polygon_of(sdf: Callable) -> PolygonOf | None:
+    """The polygon of a distance function, or ``None`` if it is another kind of function.
+
+    ``functools.wraps`` copies the note to a function that a caller made from
+    this one and that may give other distances, so the note names its owner.
+    """
+    note = getattr(sdf, "_polygon", None)
+    return note if note is not None and note.owner is sdf else None
+
+
 def fast_sdf(rings: list[np.ndarray], knn: int = 32, grid_density: float = 1.0) -> Callable[[np.ndarray], np.ndarray]:
     """Build a vectorized SDF closure over polygon rings (outer first, holes after).
 
@@ -559,6 +583,7 @@ def fast_sdf(rings: list[np.ndarray], knn: int = 32, grid_density: float = 1.0) 
             return _sdf_numpy_pruned(px, py, ax, ay, bx, by, prune)
         return _sdf_numpy(px, py, ax, ay, bx, by)
 
-    # Lets ``triangulate`` build the same function for shifted coordinates.
-    sdf.rings = rings  # type: ignore[attr-defined]
-    return sdf
+    def rebuild(origin: np.ndarray) -> Callable:
+        return fast_sdf([np.asarray(r, dtype=np.float64) - origin for r in rings], knn, grid_density)
+
+    return mark_polygon(sdf, rings, rebuild)

@@ -25,7 +25,7 @@ All notable changes to this project will be documented in this file.
 - `write_fort14` and `write_msh` raise a `ValueError` for a mesh that names a node it does not have. They wrote a file that the readers refuse.
 - `read_msh` warns when it skips cells that are not 3-node triangles, 2-node lines or points, and raises `GmshParseError` when a file has surface cells but no 3-node triangle.
 - A mesh made from another mesh or from a `fort.14` file has the depths of its source, linear in each source triangle. They were lost: `fort.14` files of new meshes had depth 0 at every node without a word. `Domain.from_mesh(...).bathymetry` took the value of the nearest node before.
-- `write_fort14` warns when a mesh has no depth, because the file then has depth 0 at every node.
+- `write_fort14` warns when `Mesh.bathymetry` is not set, because the file then has depth 0 at every node. `triangulate`, `write_fort14` and `write_msh` warn about depths that are NaN or infinite.
 - `write_fort14` and `write_msh` write 10 decimals instead of 6. In degrees, 6 decimals moved a node by up to 6 cm.
 - `simplify` also moves the boundary that the solver works with to the thinned rings. Meshes made with `simplify` change slightly.
 
@@ -64,7 +64,7 @@ These fixes change some meshes. Each one has a named cause below.
 ### Fixed
 - `limit_gradient` no longer takes minutes when a small size lies in a large box: a 0.05 wide spot in a 10 x 10 box took 90 s and takes 1 s. `channel_refine` with a free boundary, `background="octree"` and `gradation` use it.
 - The codes and the number of boundary rings no longer depend on the numbering of the nodes where rings touch at a single node.
-- `simplify` larger than an island no longer ends in an error about the element size.
+- `simplify` larger than an island no longer ends in an error about the element size, on domains made from polygons. An island behind a cape that `simplify` cuts off is dropped with a warning.
 - `size_field` and `user_contribs` finer than `h_max` are honoured. Before, the elements were 1.5 to 2.9 times as large as asked for. `h_min` alone no longer refines only the boundary. `medial_method` without `h_max` works in any unit. Invalid sizes (NaN, infinite, zero or negative) are replaced with a warning. If the smallest size needs too much memory, a larger one is used and a warning names both.
 - `build_h` follows the MATLAB driver in three points where the port differed. Mesh quality mostly improves; how much depends on the shape and on the terms used.
   - It pads its background grid by `hmax` on every side. Before, points at the edge of the box could get the size `hmax` next to a fine region. With all three fixes and medial sizing, the minimum quality of the L, dumbbell, funnel and square test meshes went from 0.08-0.33 to 0.61-0.81. With curvature sizing as well, a T shape went from 0.20-0.40 to 0.22-0.43 and an ellipse from 0.19-0.58 to 0.44-0.61. A grid spacing far below `hmax` needs more memory than before.
@@ -81,7 +81,7 @@ These fixes change some meshes. Each one has a named cause below.
 - `limit_gradient` no longer runs forever when the size field returns NaN or infinity. Infinity means "no limit here"; NaN raises a `ValueError`.
 - `compose_size_field` and `user_contribs`: a `combine` function other than the minimum no longer gets a list with infinity in it when there is no built-in field, so `np.maximum.reduce` works. An invalid value without `hmin` or `hmax` becomes infinity ("no limit here"), not 1.0. Each contribution warns once, not at every solver step.
 - An `h_max` too large for the domain no longer ends in a Qhull or NumPy error. With `boundary="fixed"` the corners of the outline give a coarse mesh. `boundary="free"` raises a `ValueError` that says so.
-- `medial_method="vdt"`: the result no longer depends on the unit of length (channels in degrees were not refined), and a round basin smaller than the coarsest feature width is refined. It got elements about 3 times too large. Channels one to two grid cells wide (`h_max / 4` to `h_max / 2`) are refined as well; most of them were missed.
+- `medial_method="vdt"`: the result no longer depends on the unit of length (channels in degrees were not refined), and a round basin smaller than the coarsest feature width is refined. It got elements about 3 times too large. Channels between 1.2 and 2 grid cells wide (0.3 to 0.5 times `h_max`) are refined as well; most of them were missed. Narrower ones can still keep coarse spots.
 - `boundary="free"` far from the origin: nodes sit on the outline. On a domain of size 1 at UTM coordinates they were up to 1 % of an element outside, further out up to a whole element.
 - `octree_size_field`: NaN from the oracle in one place no longer makes every size NaN.
 - An `on_iter` callback that writes into its arrays no longer changes the mesh.
