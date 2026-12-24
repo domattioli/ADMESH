@@ -4,7 +4,7 @@
 Output layout (served by Cloudflare Pages)::
 
     web_dist/
-        index.html, app.js, worker.js, _redirects   copied from web/
+        index.html, *.js, examples/, _redirects     copied from web/
         wheels/<pure wheel>, wheels/manifest.json   pure py3-none-any wheel
         docs/                                       mkdocs site
 

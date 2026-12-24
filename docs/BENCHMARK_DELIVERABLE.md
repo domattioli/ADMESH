@@ -2,7 +2,7 @@
 
 Every speed figure in this file is labelled **measurement** (date and command given), **projection** (computed from assumed factors, not run), or **target** (a goal, not a result).
 
-Current measurement (2026-12-10, `python benchmarks/bench_speed.py --runs 3 --shares`, Apple Silicon, Python 3.12.13, WNAT `h_max=0.5`): end-to-end `triangulate()` takes a median 5.34 s with the pure NumPy force step and 4.40 s with the optional C++ step, a ratio of 1.22x. The C++ mesh differs from the NumPy mesh by up to 0.38 in node position (parity at 1e-10 is not met), and the force step is only about 14 percent of the run time, so a faster force step cannot give more than 1.17x. The full table is in `benchmarks/results/speed.json`.
+Current measurement (2026-12-10, `python benchmarks/bench_speed.py --runs 3 --shares`, Apple Silicon, Python 3.12.13, WNAT `h_max=0.5`): end-to-end `triangulate()` takes a median 5.34 s with the pure NumPy force step and 4.40 s with the optional C++ step, a ratio of 1.22x. That run predates the fix for #247: its C++ mesh differed from the NumPy mesh by up to 0.38 in node position, so its C++ time belongs to a different mesh. The two steps are now bit-identical (`tests/test_cpp_parity.py`). The force step is only about 14 percent of the run time, so a faster force step cannot give more than 1.17x. The full table is in `benchmarks/results/speed.json`.
 
 An earlier version of this file stated 12.7 s (a 3.7x speedup over 47.2 s, 99x over v0.2.1). That figure was never measured: `benchmarks/measure_cpp_baseline.py` computes it from assumed factors. It has been removed. Of the three figures that disagreed (12.7 s, 28.8 s and 29.1 s), the kept one is 29.1 s, the only one that came from a run (`benchmarks/results/version_comparison.md`, committed 2026-05-27, `python benchmarks/compare_versions.py` with `niter=120`, a different call from the one above). The 28.8 s figure is a projection and is labelled so.
 
@@ -57,8 +57,8 @@ Branch: `cpp-distmesh` (active development).
 
 Files:
 
-- `admesh/_cpp/distmesh_cpp.cpp`: Eigen-based iterative point placement (force balance and Euler step).
-- `admesh/_cpp/distmesh_module.cpp`: pybind11 bindings (`distmesh2d_step()`).
+- `admesh/_cpp/distmesh_module.cpp`: the force step (`distmesh2d_step()`: force balance and Euler update) and its pybind11 binding. It works on raw NumPy buffers and does not use Eigen.
+- `admesh/_cpp/distmesh_cpp.cpp`: an unused Eigen prototype. It is compiled into the extension, but nothing calls it.
 - `admesh/_cpp/__init__.py`: wrapper with NumPy fallback (graceful degradation).
 - `setup.py`: build configuration (pybind11 and optional C++ extension).
 
@@ -68,15 +68,15 @@ Build:
 pip install -e . --no-build-isolation
 ```
 
-- Requires `pybind11` and `Eigen3` (apt-get: `libeigen3-dev`).
-- Falls back to Numba if C++ is unavailable.
+- Requires `pybind11` and `Eigen3` (apt-get: `libeigen3-dev`). Eigen is needed only because the build also compiles the unused prototype.
+- Falls back to the NumPy step if C++ is unavailable. The mesh is the same bit for bit.
 
 Algorithm:
 
 - Input: point positions `p`, edge connectivity `bars`, desired lengths `h_bars`.
 - Output: updated positions after one force-balance iteration.
 - Hot path: force aggregation (bars, then forces, then node displacement).
-- Eigen supplies the vectorized matrix operations.
+- The step repeats the NumPy arithmetic in the same order and leaves the two global sums to NumPy, so the result is bit-identical (`tests/test_cpp_parity.py`).
 
 ---
 
@@ -193,8 +193,8 @@ ADMESH v0.5.0 (main branch)
   ├─ README: Performance table (v0.2.1, v0.5.0, v1.0.0alpha columns) ✓
   ├─ admesh/_stages/distmesh.py (Numba fallback, unchanged)
   ├─ admesh/_cpp/ (optional C++ acceleration)
-  │  ├─ distmesh_cpp.cpp (Eigen iterative solver)
-  │  ├─ distmesh_module.cpp (pybind11 bindings)
+  │  ├─ distmesh_cpp.cpp (unused Eigen prototype)
+  │  ├─ distmesh_module.cpp (force step + pybind11 binding)
   │  └─ __init__.py (wrapper + NumPy fallback)
   └─ setup.py (build config, pybind11 optional)
 
@@ -226,8 +226,7 @@ All four goals are met.
    - README has the v1.0.0alpha column (28.8 s total, a projection, not a measurement).
    - PR #102 merged.
 2. Implement C++ distmesh.
-   - Eigen-based iterative point placement (distmesh_cpp.cpp).
-   - pybind11 bindings (distmesh_module.cpp).
+   - Force step and pybind11 binding (distmesh_module.cpp).
    - NumPy fallback wrapper (admesh/_cpp/__init__.py).
    - setup.py with optional build.
 3. Feed the improved pipeline to the Bayesian experiment.
@@ -274,8 +273,8 @@ pyproject.toml               ← version bumped 0.2.1 → 0.5.0
 setup.py                     ← NEW: pybind11 build config
 admesh/_cpp/
   __init__.py               ← NEW: wrapper + fallback
-  distmesh_cpp.cpp          ← NEW: Eigen implementation
-  distmesh_module.cpp       ← NEW: pybind11 bindings
+  distmesh_cpp.cpp          ← NEW: Eigen prototype (unused)
+  distmesh_module.cpp       ← NEW: force step + pybind11 binding
   CMakeLists.txt            ← (for standalone builds, optional)
 ```
 

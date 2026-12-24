@@ -13,6 +13,8 @@ their inputs and outputs.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import functools
 import os
 import warnings
 from dataclasses import dataclass, field
@@ -787,11 +789,12 @@ def _smallest_size(
         step = smallest
 
 
-def _split_collinear(p: np.ndarray, t: np.ndarray) -> np.ndarray:
+def _split_collinear(p: np.ndarray, t: np.ndarray, tol: float = 1e-9) -> np.ndarray:
     """Re-insert points qhull omitted as collinear/coplanar on a triangle edge.
 
     Delaunay drops points lying exactly on a hull edge (collinear boundary
-    nodes). Each such point splits the triangle(s) sharing that edge.
+    nodes). Each such point splits the triangle(s) sharing that edge. ``tol``
+    is the largest distance from the edge that counts as on it.
     """
     used = np.zeros(len(p), dtype=bool)
     used[t.ravel()] = True
@@ -807,7 +810,7 @@ def _split_collinear(p: np.ndarray, t: np.ndarray) -> np.ndarray:
                 if L2 == 0.0:
                     continue
                 u = float((x - p[a]) @ ab) / L2
-                if 0.0 < u < 1.0 and abs(ab[0] * (x[1] - p[a][1]) - ab[1] * (x[0] - p[a][0])) <= 1e-9 * np.sqrt(L2):
+                if 0.0 < u < 1.0 and abs(ab[0] * (x[1] - p[a][1]) - ab[1] * (x[0] - p[a][0])) <= tol * np.sqrt(L2):
                     hit = (a, b, tri[(s + 2) % 3])
                     break
             if hit is None:
@@ -835,6 +838,7 @@ def _fixed_boundary_postpass(
     h0: float,
     h_area: float | None = None,
     rings: "list[np.ndarray] | None" = None,
+    keep_points: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """API-layer cleanup for ``boundary="fixed"`` (not a MATLAB port).
 
@@ -844,7 +848,9 @@ def _fixed_boundary_postpass(
     and reuses the solver cleanup (``_boundary_cleanup`` + ``fixmesh``).
     Without ``rings``, or when a ring segment cannot be recovered, the
     triangles are kept by a centroid test instead.
-    Ring nodes are never moved or removed here.
+    Ring nodes are never moved or removed here, and the solver round-off on
+    them is undone. ``keep_points`` are further fixed points (``Domain.pfix``)
+    that must survive; those outside the domain are ignored.
     """
     from scipy.spatial import Delaunay, cKDTree
 
@@ -852,11 +858,20 @@ def _fixed_boundary_postpass(
 
     # The solver can lose pinned ring nodes (cleanup of near-duplicate or sliver
     # nodes); restore any that are missing so every ring node is kept.
-    miss = cKDTree(nodes).query(ring_nodes)[0] > 1e-9
+    pinned = ring_nodes
+    extent = float(np.ptp(ring_nodes, axis=0).max())
+    # Two points closer than this are the same point. Coordinates far from the
+    # origin (projected metres) resolve no better than a few ulp.
+    ptol = max(1e-9 * min(1.0, extent), 8.0 * np.finfo(float).eps * float(np.abs(ring_nodes).max()))
+    if keep_points is not None and len(keep_points):
+        inside = np.asarray(sdf(keep_points), dtype=np.float64).reshape(-1) <= ptol
+        pinned = np.vstack([ring_nodes, keep_points[inside]])
+    miss = cKDTree(nodes).query(pinned)[0] > ptol
     if miss.any():
-        nodes = np.vstack([nodes, ring_nodes[miss]])
-    d_ring, _ = cKDTree(ring_nodes).query(nodes)
-    is_ring = d_ring <= 1e-9  # pinned nodes may carry solver round-off
+        nodes = np.vstack([nodes, pinned[miss]])
+    d_ring, i_ring = cKDTree(pinned).query(nodes)
+    is_ring = d_ring <= ptol  # pinned nodes may carry solver round-off
+    nodes = np.where(is_ring[:, None], pinned[i_ring], nodes)
     h_loc = (
         np.maximum(np.asarray(fh(nodes), dtype=np.float64).reshape(-1), 0.1 * h0)
         if fh is not None else np.full(len(nodes), h0)
@@ -871,7 +886,7 @@ def _fixed_boundary_postpass(
                       - (q[:, 2, 0] - q[:, 0, 0]) * (q[:, 1, 1] - q[:, 0, 1]))
     _ha = float(h0 if h_area is None else h_area)  # caller scale, not refined h0
     t_all = t_all[ar > 1e-12 * _ha * _ha]  # zero-area slivers on collinear ring runs
-    t_all = _split_collinear(p, t_all)
+    t_all = _split_collinear(p, t_all, ptol)
     t = None
     if rings is not None:
         from admesh._cdt import constrained_triangles, inside_triangles, ring_segments
@@ -879,7 +894,7 @@ def _fixed_boundary_postpass(
         try:
             segs = ring_segments(p, rings)
             t_c = constrained_triangles(p, t_all, segs)
-            t = np.sort(inside_triangles(p, t_c, segs, sdf), axis=1).astype(np.int64)
+            t = np.sort(inside_triangles(p, t_c, segs, sdf, min_height=ptol), axis=1).astype(np.int64)
         except ValueError:
             t = None  # fall back to the centroid test below
     if t is None:
@@ -929,6 +944,60 @@ def use_force_kernel(kind: str):
                 del _dm._cpp_distmesh_step
         else:
             _dm._cpp_distmesh_step = saved_step
+
+
+def _local_origin(bbox, h: float) -> np.ndarray | None:
+    """Offset to subtract before meshing, or None when none is needed.
+
+    Delaunay lifts points to ``x**2 + y**2``. With projected coordinates (for
+    example UTM metres, 4e6) that term resolves no better than ``eps * c**2``,
+    which must stay far below ``h**2``: at 1e-3 of it qhull drops nodes and
+    returns overlapping triangles. An axis is only moved when it is so far from
+    zero that ``(x - origin) + origin`` gives back every ``x`` bit for bit.
+    """
+    b = np.asarray(bbox, dtype=np.float64)
+    mid, half = 0.5 * (b[:2] + b[2:]), 0.5 * (b[2:] - b[:2])
+    with np.errstate(over="ignore", invalid="ignore"):
+        far = (np.finfo(float).eps * mid ** 2 > 1e-6 * h ** 2) & (np.abs(mid) > 8.0 * half)
+    return np.where(far, np.round(mid), 0.0) if far.any() else None
+
+
+def _translated(fn: Callable, origin: np.ndarray) -> Callable:
+    """Return ``fn`` for points given relative to ``origin``."""
+
+    @functools.wraps(fn)
+    def g(pts):
+        return fn(np.asarray(pts, dtype=np.float64) + origin)
+
+    return g
+
+
+def _translated_on_iter(on_iter: Callable, origin: np.ndarray) -> Callable:
+    """Return ``on_iter`` for a solver whose points are relative to ``origin``."""
+
+    def g(k, p, t):
+        return on_iter(k, p + origin, t)
+
+    return g
+
+
+def _translate_domain(domain: Domain, origin: np.ndarray) -> Domain:
+    """Copy of an API or port ``Domain`` with its coordinates relative to ``origin``."""
+    x0, y0 = (float(v) for v in origin)
+    b = domain.bbox
+    new: dict[str, object] = {"bbox": (b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0)}
+    for name in ("sdf", "fd", "bathymetry"):
+        fn = getattr(domain, name, None)
+        if fn is not None:
+            new[name] = _translated(fn, origin)
+    for name in ("pfix", "pts", "fixed_points", "boundary_polygon"):
+        v = getattr(domain, name, None)
+        if v is not None and np.size(v):
+            new[name] = np.asarray(v, dtype=np.float64) - origin
+    holes = getattr(domain, "holes", None)
+    if holes:
+        new["holes"] = tuple(np.asarray(r, dtype=np.float64) - origin for r in holes)
+    return dataclasses.replace(domain, **new)  # type: ignore[arg-type]
 
 
 def triangulate(
@@ -1094,7 +1163,25 @@ def triangulate(
     from admesh._stages.quality import mesh_quality
     from admesh._stages.routine import triangulate as _routine_triangulate
 
-    # Load domain from file or registry if it's a string; adapt if it's a port Domain.
+    if not isinstance(domain, (_PortDomain, Domain)):
+        domain = _load_domain_from_source(domain)
+
+    # Far from the coordinate origin, mesh relative to a local origin.
+    _h_ref = float(h_max) if h_max is not None else _bbox_diag(domain.bbox) / 20.0
+    if h_min is not None and h_min > 0:
+        _h_ref = min(_h_ref, float(h_min))
+    _origin = _local_origin(domain.bbox, _h_ref)
+    if _origin is not None:
+        domain = _translate_domain(domain, _origin)
+        if size_field is not None:
+            size_field = _translated(size_field, _origin)
+        user_contribs = tuple(_translated(f, _origin) for f in user_contribs)
+        if initial_points is not None:
+            initial_points = np.asarray(initial_points, dtype=np.float64) - _origin
+        if on_iter is not None:
+            on_iter = _translated_on_iter(on_iter, _origin)
+
+    # Adapt if it's a port Domain.
     api_domain = None  # Track whether we have an api.Domain (may have bc_segments)
     if isinstance(domain, _PortDomain):
         # Input is already a faithful-port Domain; use it directly.
@@ -1104,10 +1191,6 @@ def triangulate(
         h0 = float(h_max) if h_max is not None else h0_default
         pfix = np.asarray(domain.fixed_points, dtype=np.float64) if domain.fixed_points is not None else np.empty((0, 2), dtype=np.float64)
     else:
-        # Input should be an api.Domain or a file/registry path
-        if not isinstance(domain, Domain):
-            domain = _load_domain_from_source(domain)
-
         api_domain = domain  # Track the api.Domain for bc_segments access later
         # Resolve h0 from h_max, falling back to a fraction of the bbox diagonal.
         if h_max is None:
@@ -1431,6 +1514,7 @@ def triangulate(
             fh = build_channel_field(_rings, _hmin_c, _hmax_c, g=0.2)
             h0 = fh.h_floor
         _verts = np.vstack(_rings)
+        _keep = pfix  # the caller's fixed points; ``pfix`` gains the ring nodes below
         # fixed mode keeps every input vertex: pin them all in the 1D relax
         # so it only fills the gaps between them.
         _pins = np.vstack([pfix, _verts]) if pfix.size else _verts
@@ -1472,11 +1556,14 @@ def triangulate(
 
     if ring_nodes is not None:
         nodes, elements = _fixed_boundary_postpass(
-            nodes, elements, ring_nodes, _sdf, fh, h0, _h_area, rings=_rings
+            nodes, elements, ring_nodes, _sdf, fh, h0, _h_area, rings=_rings,
+            keep_points=_keep,
         )
         if _crossing is not None:
             # Not an error: the mesh-derived outline of tests/fixtures/fort14/
             # adcirc_examples/wnat_test.14 crosses itself and is meshed today.
+            if _origin is not None:
+                _crossing = tuple(np.add(_crossing, _origin))
             warnings.warn(
                 "triangulate(boundary='fixed'): the boundary rings cross "
                 f"themselves (self-intersection at x={_crossing[0]:.6g}, "
@@ -1532,7 +1619,7 @@ def triangulate(
         boundaries = _derive_boundary_segments(elements, nodes)
 
     return Mesh(
-        nodes=nodes,
+        nodes=nodes if _origin is None else nodes + _origin,
         elements=elements,
         boundaries=boundaries,
         bathymetry=None,
