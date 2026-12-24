@@ -26,7 +26,7 @@ for name, locator in vars(caching).items():
 if sys.argv[1] == "no-temp":
     def no_temp(*args, **kwargs):
         raise FileNotFoundError("No usable temporary directory found")
-    tempfile.mkdtemp = no_temp
+    tempfile.gettempdir = no_temp
 
 import numpy as np
 from admesh._fast_sdf import fast_sdf
@@ -39,21 +39,47 @@ print(numba.config.CACHE_DIR, bool(numba.config.DISABLE_JIT))
 """
 
 
-@pytest.mark.parametrize("temp", ["temp", "no-temp"])
-def test_import_without_a_place_for_the_cache(temp: str) -> None:
+def run_without_cache(tmp_path: Path, temp: str = "temp") -> tuple[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("NUMBA_")}
     env["PYTHONPATH"] = str(Path(admesh.__file__).parents[1])
+    env["TMPDIR"] = env["TEMP"] = env["TMP"] = str(tmp_path)
     run = subprocess.run([sys.executable, "-c", SCRIPT, temp], env=env, capture_output=True, text=True)
-
     assert run.returncode == 0, run.stderr
     directory, _, no_jit = run.stdout.strip().rpartition(" ")
-    if temp == "temp":
-        assert "admesh-numba-" in directory
-        assert not Path(directory).exists()  # removed at exit
-        assert no_jit == "False"
+    return directory, no_jit
+
+
+def test_every_process_uses_the_same_temporary_cache(tmp_path: Path) -> None:
+    first = run_without_cache(tmp_path)
+    assert first == run_without_cache(tmp_path)
+
+    (directory,) = tmp_path.iterdir()  # one, however many processes ran
+    assert first == (str(directory), "False")
+    assert any(directory.rglob("*.nbi"))
+
+
+def test_import_without_a_temporary_directory(tmp_path: Path) -> None:
+    assert run_without_cache(tmp_path, "no-temp") == ("", "True")
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="needs POSIX permissions")
+@pytest.mark.parametrize("trap", ["open to others", "symbolic link", "file"])
+def test_a_directory_others_can_write_is_not_used(tmp_path: Path, trap: str) -> None:
+    """Numba loads compiled code from its cache, so nobody else may write there."""
+    taken = tmp_path / f"admesh-numba-{os.getuid()}"
+    if trap == "open to others":
+        taken.mkdir()
+        taken.chmod(0o777)
+    elif trap == "symbolic link":
+        (tmp_path / "elsewhere").mkdir()
+        taken.symlink_to(tmp_path / "elsewhere")
     else:
-        assert directory == ""
-        assert no_jit == "True"
+        taken.write_text("")
+
+    directory, _ = run_without_cache(tmp_path)
+    assert Path(directory).parent == tmp_path
+    assert Path(directory) != taken
+    assert Path(directory).stat().st_mode & 0o077 == 0
 
 
 def test_numba_settings_stay_alone_when_the_cache_works() -> None:

@@ -23,10 +23,7 @@ The simplest workflow: define a polygon by its vertex ring, call
 outer = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
 hole = np.array([[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]])
 
-domain = admesh.Domain(
-    sdf=lambda p: ...,  # signed-distance function over the multi-ring polygon
-    bbox=(0.0, 0.0, 1.0, 1.0),
-)
+domain = admesh.Domain.from_polygon([outer, hole])
 
 mesh = admesh.triangulate(domain, h_max=0.05)
 
@@ -34,10 +31,10 @@ print(mesh.n_nodes, mesh.n_elements)
 print("min quality:", mesh.quality.min())
 ```
 
-For polygon-based domains, the canonical builder is
-[`admesh.load_domain_from_json`](api/loaders.md), see that page for the
-expected JSON schema. The `admesh.Domain` constructor accepts a signed-
-distance callable directly when you want full control.
+The first ring is the outline, every further ring an island. For a single ring
+pass the array itself. [`admesh.load_domain_from_json`](api/loaders.md) reads the
+same rings from a file. The `admesh.Domain` constructor accepts a signed-distance
+callable directly when you want full control.
 
 ## Round-trip an ADCIRC `fort.14`
 
@@ -46,11 +43,12 @@ src = admesh.read_fort14("examples/coast.14")
 src.to_fort14("examples/coast_out.14")
 
 roundtripped = admesh.read_fort14("examples/coast_out.14")
-assert src.equals(roundtripped)
+assert src.equals(roundtripped, atol=1e-6)
 ```
 
-`Mesh.equals` tolerates `atol=1e-5` on node coordinates and exact match on
-connectivity + boundary segments. The `Fort14ParseError` exception carries
+`fort.14` files hold coordinates and depths with six decimals, hence the
+tolerance; the default is `atol=1e-10`. `Mesh.equals` compares connectivity and
+boundary segments exactly. The `Fort14ParseError` exception carries
 `line_no / expected / actual` for any malformed input.
 
 Weirs, pipes and periodic boundaries keep their data: `BoundarySegment` has
@@ -102,6 +100,14 @@ mesh = admesh.triangulate(
 The default `combine` is `np.minimum.reduce`, at every point, the tightest
 of the contributions wins. Pass `np.add` or `np.maximum.reduce` to change
 the policy.
+
+Sizes that jump from small to large give poor triangles at the jump. Pass
+`gradation` to limit how fast they grow: with `gradation=0.1` the element size
+changes by at most 0.1 over a distance of 1.
+
+```python
+mesh = admesh.triangulate(domain, h_max=500.0, size_field=my_sizes, gradation=0.1)
+```
 
 ## Load from the registry
 
@@ -176,7 +182,7 @@ import matplotlib.pyplot as plt
 from admesh.viz import plot_mesh
 
 fig, ax = plt.subplots(figsize=(8, 6))
-plot_mesh(mesh, ax=ax, show_boundary=True)
+plot_mesh(mesh, ax=ax)
 plt.show()
 ```
 

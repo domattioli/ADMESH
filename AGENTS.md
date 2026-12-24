@@ -21,7 +21,7 @@ pytest tests/ -q -m slow
 matlab -batch "run('scripts/export_matlab_fixtures.m')"   # refresh fixtures; needs MATLAB
 ```
 
-`triangulate()` accepts a `Domain`, a TOML or JSON polygon file, an existing `fort.14`, or a registry slug. Removed v0.1 helpers such as `domain_from_polygon()` and `domain_from_sdf()` must not be restored as public API. Construct a `Domain` directly or use the loaders in `docs/DOMAIN_IO.md`.
+`triangulate()` accepts a `Domain`, a TOML or JSON polygon file, an existing `fort.14`, or a registry slug. Removed v0.1 helpers such as `domain_from_polygon()` and `domain_from_sdf()` must not be restored as public API. For coordinates in memory use `Domain.from_polygon(rings)`, the supported public constructor. Otherwise construct a `Domain` directly or use the loaders in `docs/DOMAIN_IO.md`.
 
 `src/admesh/_stages/mesh_size.py` keeps a readable `_solve_iter_py()` and a Numba `_solve_iter_nb()`. They must agree to `atol=1e-10` on fixed input. `solve_iter()` uses Numba by default and accepts `use_numba=False` for debugging.
 

@@ -18,6 +18,7 @@ deterministic — given the same ``Mesh``, emits byte-identical output.
 from __future__ import annotations
 
 import io
+import math
 import os
 import warnings
 from typing import TYPE_CHECKING, Iterator
@@ -207,8 +208,10 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                 raise cursor.fail(
                     f"monotonic 1-based node id {i + 1}", tokens[0]
                 )
-            nodes[i, 0] = _parse_float(tokens[1], cursor, "float x")
-            nodes[i, 1] = _parse_float(tokens[2], cursor, "float y")
+            for j, name in enumerate("xy"):
+                nodes[i, j] = _parse_float(tokens[1 + j], cursor, f"float {name}")
+                if not math.isfinite(nodes[i, j]):
+                    raise cursor.fail(f"finite {name}", tokens[1 + j])
             # ADCIRC stores depth (positive-down); convert to elevation.
             bathymetry[i] = -_parse_float(tokens[3], cursor, "float depth")
 
@@ -242,6 +245,8 @@ def read_fort14(path: "str | os.PathLike[str] | TextIO | BinaryIO") -> Mesh:
                         f"vertex id in [1, {n_nodes}]", tokens[2 + j]
                     )
                 elements[i, j] = one_based - 1  # → 0-based
+            if len(set(elements[i].tolist())) != 3:
+                raise cursor.fail("three different vertex ids", " ".join(tokens[2:5]))
 
         # Open boundary block.
         n_open_segs_line = cursor.next_line("'NOPE' open-segment count")

@@ -15,10 +15,11 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import functools
+import math
 import os
 import warnings
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable, NamedTuple
+from typing import TYPE_CHECKING, Callable, NamedTuple, Sequence
 
 import numpy as np
 from scipy.spatial import QhullError
@@ -411,6 +412,69 @@ class Domain:
     bc_segments: tuple[BoundarySegment, ...] = ()
     bathymetry: Callable[[np.ndarray], np.ndarray] | None = field(default=None, compare=False)
     holes: tuple[np.ndarray, ...] = field(default=(), compare=False)
+
+    @classmethod
+    def from_polygon(
+        cls,
+        rings: "np.ndarray | Sequence[np.ndarray]",
+        *,
+        pfix: np.ndarray | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+    ) -> "Domain":
+        """Build a domain from polygon coordinates.
+
+        Parameters
+        ----------
+        rings : array_like or sequence of array_like
+            One ``(M, 2)`` ring, or a list of rings: the outline first, then one
+            ring per island. The direction of a ring does not matter, and it may
+            repeat its first point at the end.
+        pfix : array_like or None
+            Points ``(K, 2)`` that must become nodes of the mesh.
+        bbox : tuple or None
+            ``(xmin, ymin, xmax, ymax)``. By default the extent of all rings.
+
+        Returns
+        -------
+        Domain
+            A domain for :func:`triangulate`.
+
+        Raises
+        ------
+        ValueError
+            If a ring is not an ``(M, 2)`` array of finite numbers with at least
+            three different points, or if ``pfix`` or ``bbox`` is not valid.
+
+        Examples
+        --------
+        >>> import admesh
+        >>> outline = [(0, 0), (4, 0), (4, 2), (0, 2)]
+        >>> island = [(1, 0.8), (1.5, 0.8), (1.5, 1.2), (1, 1.2)]
+        >>> domain = admesh.Domain.from_polygon([outline, island])
+        >>> mesh = admesh.triangulate(domain, h_max=0.25)
+        """
+        from admesh.loaders import _domain_from_polygon
+
+        single = len(rings) > 0 and np.ndim(rings[0]) == 1
+        checked = []
+        for i, ring in enumerate([rings] if single else rings):
+            name = "the outline" if i == 0 else f"island ring {i}"
+            try:
+                xy = np.asarray(ring, dtype=np.float64)
+            except (TypeError, ValueError):
+                raise ValueError(f"Domain.from_polygon: {name} must be an (M, 2) array of numbers") from None
+            if xy.ndim != 2 or xy.shape[1] != 2:
+                raise ValueError(f"Domain.from_polygon: {name} must have shape (M, 2), got {xy.shape}")
+            if not np.isfinite(xy).all():
+                raise ValueError(f"Domain.from_polygon: {name} has a coordinate that is not finite")
+            if len(np.unique(xy, axis=0)) < 3:
+                raise ValueError(f"Domain.from_polygon: {name} needs at least 3 different points")
+            checked.append(xy)
+        if not checked:
+            raise ValueError("Domain.from_polygon: rings is empty")
+        if pfix is not None:
+            pfix = _check_points("Domain.from_polygon", "pfix", pfix)
+        return _domain_from_polygon(checked, pfix=pfix, bbox=bbox)
 
     @classmethod
     def from_mesh(cls, mesh: "Mesh") -> "Domain":
@@ -1252,17 +1316,64 @@ def _translate_domain(domain: Domain, origin: np.ndarray) -> Domain:
     return dataclasses.replace(domain, **new)  # type: ignore[arg-type]
 
 
-def _too_few_seeds(sdf: Callable, bbox, h0: float, pfix: np.ndarray) -> bool:
-    """True if the solver's start lattice and the fixed points make no triangle."""
-    x0, y0, x1, y1 = (float(v) for v in bbox)
-    xs = np.arange(x0, x1 + h0, h0)
-    ys = np.arange(y0, y1 + h0 * 3 ** 0.5 / 2, h0 * 3 ** 0.5 / 2)
-    if len(xs) * len(ys) > 1_000_000:
-        return False
-    x, y = np.meshgrid(xs, ys)
-    x[1::2] += h0 / 2
-    pts = np.column_stack([x.ravel(), y.ravel()])
-    return int((np.asarray(sdf(pts)) < 1e-3 * h0).sum()) + len(pfix) < 4
+def _check_size(name: str, value, zero_ok: bool = False) -> float | None:
+    """Return a size argument of :func:`triangulate` as a float, or raise ``ValueError``."""
+    if value is None:
+        return None
+    try:
+        size = float(value)
+    except (TypeError, ValueError):
+        size = math.nan
+    if not math.isfinite(size) or size < 0.0 or (size == 0.0 and not zero_ok):
+        raise ValueError(f"triangulate: {name} must be a positive number, got {value!r}")
+    return size
+
+
+def _check_points(where: str, name: str, value) -> np.ndarray:
+    """Return a point argument of the function ``where`` as ``(K, 2)`` floats, or raise ``ValueError``."""
+    pts = np.asarray(value, dtype=np.float64)
+    if pts.ndim == 1 and pts.size == 2:
+        pts = pts.reshape(1, 2)
+    if pts.ndim != 2 or pts.shape[1] != 2:
+        raise ValueError(f"{where}: {name} must have shape (K, 2), got {pts.shape}")
+    if not np.isfinite(pts).all():
+        raise ValueError(f"{where}: {name} must be finite")
+    return pts
+
+
+def _too_coarse(h0: float, seeded: bool) -> ValueError:
+    """The error for a call whose nodes inside the domain make no triangle."""
+    hint = " or pass other initial_points" if seeded else ""
+    return ValueError(
+        f"triangulate: the element size {h0:.6g} is too coarse for this domain, too few "
+        f"nodes fall inside it. Use a smaller h_max{hint}. If that does not help, the domain "
+        "is empty: check that no hole fills the outline and that the bounding box holds it."
+    )
+
+
+def _warn_free_boundary(nodes, elements, sdf: Callable, bbox, origin) -> None:
+    """Warn if a mesh with a free boundary bridges a gap or leaves much of the domain empty."""
+    from admesh._free_boundary import bridging_edges, covered_share
+
+    advice = "Use a smaller h_max or boundary='fixed'."
+    bridges = bridging_edges(nodes, elements, sdf)
+    if len(bridges):
+        x, y = nodes[bridges[0]].mean(axis=0) + (0.0 if origin is None else origin)
+        warnings.warn(
+            f"triangulate(boundary='free'): {len(bridges)} triangle edge(s) reach across a gap "
+            f"in the domain that is narrower than the elements, one of them near x={x:.6g}, "
+            f"y={y:.6g}. {advice}",
+            UserWarning,
+            stacklevel=3,
+        )
+    share = covered_share(nodes, elements, sdf, bbox)
+    if share < 0.75:
+        warnings.warn(
+            f"triangulate(boundary='free'): the mesh covers only {100 * share:.0f} % of the "
+            f"domain, because the elements are too large for it. {advice}",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 def _solve(port_domain, h0: float, fh: Callable | None, opts: dict) -> tuple:
@@ -1308,7 +1419,7 @@ def triangulate(
     # (0.30, 0.60) is an MVP port-sanity smoke floor, caller-overridable. Mesh
     # quality is hyperparameter-driven (h_min/h_max/g); aggressive ratios
     # legitimately lower min quality. Pass (0.0, 0.0) to disable the gate.
-    quality_gate: tuple[float, float] = (0.30, 0.60),
+    quality_gate: tuple[float, float] | None = (0.30, 0.60),
     ttol: float | None = None,
     dptol: float | None = None,
     medial_method: str | None = None,
@@ -1316,6 +1427,7 @@ def triangulate(
     boundary: str = "fixed",
     channel_refine: bool | None = None,
     simplify: float | None = None,
+    gradation: float | None = None,
 ) -> Mesh:
     """Generate a triangular mesh on ``domain``.
 
@@ -1349,11 +1461,11 @@ def triangulate(
         Random seed for reproducibility.
     max_iter : int or None
         Maximum iterations for mesh generation.
-    quality_gate : tuple[float, float]
+    quality_gate : tuple[float, float] or None
         Advisory (min_q, mean_q) smoke thresholds. Default: (0.30, 0.60) —
         an MVP port-sanity floor, NOT a binding quality invariant
         (#140). Quality is driven by h_min/h_max/g;
-        pass (0.0, 0.0) to disable the gate when knobs lower min quality.
+        pass None or (0.0, 0.0) to disable the gate when knobs lower min quality.
     ttol : float or None
         Relative displacement threshold for Delaunay rebuild. Default: 0.27.
     dptol : float or None
@@ -1403,6 +1515,14 @@ def triangulate(
         ``UserWarning``. If the estimated grid or lattice is too large
         (more than 4e6 field cells or 2e6 lattice nodes) it falls back to
         uniform sizing with a ``UserWarning``; pass a ``size_field`` instead.
+    gradation : float or None
+        Largest growth of the element size per unit of length, for example 0.1
+        for sizes that grow by at most 0.1 over a distance of 1. Small values
+        give a smoother change from small to large elements and more nodes.
+        It limits ``size_field``, ``user_contribs`` and ``medial_method``,
+        which ``None`` (default) leaves as they are, and replaces the 0.2 that
+        ``channel_refine`` and ``background='octree'`` use by default. It has
+        no effect on a uniform size.
     boundary : {'fixed', 'free', 'slide'}
         Boundary node treatment (API layer, not a MATLAB port). ``'fixed'``
         (default) relaxes boundary nodes along each polygon ring with a 1D
@@ -1411,7 +1531,9 @@ def triangulate(
         ``0.5 h`` of the boundary, so the boundary nodes are exactly the ring
         nodes. It needs a polygon (``Domain.pts`` or ``boundary_polygon``);
         without one it behaves like ``'free'``. ``'free'`` is the previous
-        behaviour (per-edge seeds plus free boundary projection). ``'slide'``
+        behaviour (per-edge seeds plus free boundary projection). It warns
+        with a ``UserWarning`` when triangles reach across a gap narrower than
+        the elements, or when the mesh leaves much of the domain empty. ``'slide'``
         is not implemented yet.
 
     Returns
@@ -1458,6 +1580,27 @@ def triangulate(
             f"{_MEDIAL_METHODS}, got {medial_method!r}"
         )
 
+    h_max = _check_size("h_max", h_max)
+    h_min = _check_size("h_min", h_min, zero_ok=True) or None  # 0: no lower bound
+    if h_min is not None and h_max is not None and h_min > h_max:
+        warnings.warn(
+            f"triangulate: h_min={h_min:g} is larger than h_max={h_max:g}",
+            UserWarning,
+            stacklevel=2,
+        )
+    gradation = _check_size("gradation", gradation)
+    _g = 0.2 if gradation is None else gradation
+    if initial_points is not None:
+        initial_points = _check_points("triangulate", "initial_points", initial_points)
+        if not len(initial_points):
+            raise ValueError("triangulate: initial_points is empty; leave it out for the default start")
+    try:
+        gate_min, gate_mean = (0.0, 0.0) if quality_gate is None else map(float, quality_gate)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"triangulate: quality_gate must be a pair (min, mean) or None, got {quality_gate!r}"
+        ) from None
+
     # Lazy imports — keeps `import admesh` cheap and avoids a hard
     # dependency cycle with the faithful-port modules at import time.
     from admesh._stages.domains import Domain as _PortDomain
@@ -1502,7 +1645,7 @@ def triangulate(
         pfix = domain.pfix
         if pfix is None:
             pfix = np.empty((0, 2), dtype=np.float64)
-        pfix = np.asarray(pfix, dtype=np.float64)
+        pfix = _check_points("triangulate", "Domain.pfix", pfix) if np.size(pfix) else np.empty((0, 2))
         port_domain = _PortDomain(
             name="api_v1",
             fd=domain.sdf,
@@ -1691,7 +1834,7 @@ def triangulate(
             _pd, base=_hmax_c, medial_scale=0.3, curvature_scale=0.5,
             hmin=_hmin_c, hmax=_hmax_c,
         )
-        fh = limit_gradient(_h, tuple(port_domain.bbox), g=0.2)
+        fh = limit_gradient(_h, tuple(port_domain.bbox), g=_g)
 
     if _user_sized or (_cr and not _cr_defer):
         # The solver seeds a lattice of spacing ``h0`` and thins it by the size
@@ -1735,6 +1878,13 @@ def triangulate(
                     if on_iter is not None:
                         opts["on_iter"] = _translated_on_iter(on_iter, _origin)
 
+    if gradation is not None and background != "octree" and (_user_sized or medial_fn is not None):
+        from admesh.size_field import limit_gradient
+
+        # ``h0`` is the smallest size by now, so this grid resolves every step of the field.
+        _box = port_domain.bbox
+        fh = limit_gradient(fh, _box, g=gradation, delta=max(h0 / 2.0, _bbox_diag(_box) / 2000.0))
+
     if background == "octree":
         from admesh.octree import octree_size_field
         _bbox = port_domain.bbox
@@ -1744,7 +1894,7 @@ def triangulate(
             lambda pts: np.full(len(np.atleast_2d(pts)), _hmax_o, dtype=float))
         class _BBoxShim:
             bbox = _bbox
-        fh = octree_size_field(_BBoxShim, _base, h_min=_hmin_o, h_max=_hmax_o)
+        fh = octree_size_field(_BBoxShim, _base, h_min=_hmin_o, h_max=_hmax_o, g=_g)
     elif background != "uniform":
         raise ValueError(f"triangulate: background must be 'uniform' or 'octree', got {background!r}")
 
@@ -1764,6 +1914,17 @@ def triangulate(
             UserWarning,
             stacklevel=2,
         )
+    if domain_pts is not None:
+        _outline = np.asarray(domain_pts, dtype=np.float64).reshape(-1, 2)
+        _bb = np.asarray(domain.bbox, dtype=np.float64)
+        _slack = 1e-9 * _bbox_diag(domain.bbox)
+        if (_outline.min(axis=0) < _bb[:2] - _slack).any() or (_outline.max(axis=0) > _bb[2:] + _slack).any():
+            warnings.warn(
+                "triangulate: the bounding box of the domain does not hold its outline; "
+                "the part outside the box gets no nodes of its own.",
+                UserWarning,
+                stacklevel=2,
+            )
     if domain_pts is not None and boundary == "fixed":
         from admesh.boundary_relax import _simplify_ring, relax_rings
 
@@ -1822,7 +1983,7 @@ def triangulate(
         if _cr_defer:
             from admesh.channel_field import build_channel_field
 
-            fh = build_channel_field(_rings, _hmin_c, _hmax_c, g=0.2)
+            fh = build_channel_field(_rings, _hmin_c, _hmax_c, g=_g)
             h0 = fh.h_floor
         _verts = np.vstack(_rings)
         _keep = pfix  # the caller's fixed points; ``pfix`` gains the ring nodes below
@@ -1864,14 +2025,12 @@ def triangulate(
     try:
         p, t = _solve(port_domain, h0, fh, opts)
     except (ValueError, QhullError) as err:
-        # QH6214: too few points, QH6154: all on one line.
-        flat = isinstance(err, QhullError) and ("QH6214" in str(err) or "QH6154" in str(err))
-        if not flat and not _too_few_seeds(port_domain.fd, port_domain.bbox, h0, pfix):
+        # QH6214: too few points, QH6154: all on one line, "zero-size": none at all.
+        if not any(code in str(err) for code in ("QH6214", "QH6154", "zero-size array")):
             raise
-        raise ValueError(
-            f"triangulate: the element size {h0:.6g} is too coarse for this domain, too few "
-            "nodes fall inside it. Use a smaller h_max."
-        ) from err
+        if ring_nodes is None:
+            raise _too_coarse(h0, initial_points is not None) from err
+        p, t = np.empty((0, 2)), np.empty((0, 3), dtype=np.int64)  # the ring nodes may do
     nodes = np.asarray(p, dtype=np.float64)
     elements = np.asarray(t, dtype=np.int64)
 
@@ -1894,8 +2053,12 @@ def triangulate(
                 stacklevel=2,
             )
 
+    if not len(elements):
+        raise _too_coarse(h0, initial_points is not None)
+    if ring_nodes is None:
+        _warn_free_boundary(nodes, elements, _sdf, port_domain.bbox, _origin)
+
     min_q, mean_q, q_per = mesh_quality(nodes, elements)
-    gate_min, gate_mean = quality_gate
     if min_q < gate_min:
         raise ValueError(
             f"triangulate: min_q {min_q:.3f} < quality_gate[0] {gate_min:.2f}"

@@ -453,8 +453,12 @@ def compute_vdt_medial_axis(
     # Paper gap: a compact part of the domain, such as a round basin smaller than
     # delta_w, can lose its whole axis to Eq. 12 and would get no refinement. Its
     # deepest point then stands for the axis, which gives a circle its diameter.
+    # Parts less than one grid cell deep are left out: a creek narrower than the
+    # grid falls apart into stray points, whose depth says nothing about its width.
     parts, n_parts = ndimage.label(inside)
     bare = np.setdiff1d(np.arange(1, n_parts + 1), parts[ma])
+    if bare.size:
+        bare = bare[-ndimage.minimum(D, parts, bare) >= delta]
     if bare.size:
         deepest = ndimage.maximum_position(-D, parts, bare)
         ma[tuple(np.array(deepest).T)] = True

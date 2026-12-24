@@ -8,6 +8,8 @@ at least one segment labelled with a ``BoundaryType``.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -249,6 +251,9 @@ def test_on_iter_reports_progress() -> None:
     )
 
 
+UNIT = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+
+
 @pytest.mark.parametrize("h_max", [2.0, 50.0])
 @pytest.mark.parametrize("kind", ["square", "disk"])
 def test_far_too_large_h_max_says_so(kind: str, h_max: float) -> None:
@@ -261,12 +266,122 @@ def test_far_too_large_h_max_says_so(kind: str, h_max: float) -> None:
         admesh.triangulate(domain, h_max=h_max, boundary="free", quality_gate=(0.0, 0.0))
 
 
-def test_other_errors_of_the_solver_pass_through() -> None:
+DIAMOND = [(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)]
+CHEVRON = [(0.0, 1.0), (0.5, 0.0), (1.0, 1.0), (0.5, 0.1)]
+
+
+@pytest.mark.parametrize(
+    "rings, h_max, boundary",
+    [
+        ([DIAMOND], 1.2, "free"),  # no lattice point inside
+        ([CHEVRON], 0.5, "free"),  # the solver ends without a triangle
+        ([UNIT, UNIT], 0.2, "fixed"),  # nothing is left of the domain
+        ([UNIT, UNIT], 0.2, "free"),
+    ],
+)
+def test_a_domain_without_a_triangle_says_so(rings, h_max: float, boundary: str) -> None:
+    domain = Domain.from_polygon(rings)
+    with pytest.raises(ValueError, match="too coarse for this domain.*no hole fills the outline"):
+        admesh.triangulate(domain, h_max=h_max, boundary=boundary, quality_gate=None)
+
+
+@pytest.mark.parametrize("h_max", [0.5, 1.2, 50.0])
+@pytest.mark.parametrize("outline", [DIAMOND, CHEVRON, [(0, 0), (1, 0), (0.5, 0.9)]])
+def test_fixed_boundary_meshes_the_corners_at_any_size(outline, h_max: float) -> None:
+    """The corners are nodes anyway, so they are enough for a mesh. This used to raise."""
+    mesh = admesh.triangulate(Domain.from_polygon(outline), h_max=h_max, quality_gate=None)
+    ring = np.array(outline, dtype=float)
+    x, y = ring.T
+    p = mesh.nodes[mesh.elements]
+    u, v = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]
+    areas = 0.5 * (u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
+    assert (np.abs(areas) > 0).all()
+    assert np.abs(areas).sum() == pytest.approx(0.5 * abs((x * np.roll(y, -1) - y * np.roll(x, -1)).sum()))
+    assert all((mesh.nodes == corner).all(axis=1).any() for corner in ring)
+
+
+def test_too_few_initial_points_are_named() -> None:
+    """The size may be fine: 9 points on one line make no triangle."""
+    line = np.column_stack([np.linspace(0.1, 0.9, 9), np.full(9, 0.5)])
+    domain = Domain(sdf=lambda p: np.hypot(p[:, 0] - 0.5, p[:, 1] - 0.5) - 0.5, bbox=(0.0, 0.0, 1.0, 1.0))
+    with pytest.raises(ValueError, match="other initial_points"):
+        admesh.triangulate(domain, h_max=0.1, boundary="free", initial_points=line)
+
+
+@pytest.mark.parametrize("name", ["h_max", "h_min", "gradation"])
+@pytest.mark.parametrize("value", [-0.1, float("nan"), float("inf"), "wide"])
+def test_sizes_must_be_positive_numbers(name: str, value) -> None:
+    """``h_max=-0.1`` ran for 20 s and then out of memory."""
+    with pytest.raises(ValueError, match=f"{name} must be a positive number, got {value!r}"):
+        admesh.triangulate(Domain.from_polygon(UNIT), **{"h_max": 0.3, name: value})
+
+
+def test_zero_sizes() -> None:
+    """``h_min=0`` means no lower bound, as before. ``h_max=0`` has no meaning."""
+    domain = Domain.from_polygon(UNIT)
+    with pytest.raises(ValueError, match="h_max must be a positive number"):
+        admesh.triangulate(domain, h_max=0)
+    call = dict(h_max=0.3, channel_refine=True, quality_gate=None)
+    assert admesh.triangulate(domain, h_min=0, **call).equals(admesh.triangulate(domain, **call))
+
+
+def test_h_min_above_h_max_warns() -> None:
+    with pytest.warns(UserWarning, match="h_min=0.4 is larger than h_max=0.2"):
+        admesh.triangulate(
+            Domain.from_polygon(UNIT), h_min=0.4, h_max=0.2, size_field=lambda p: np.full(len(p), 0.3)
+        )
+
+
+@pytest.mark.parametrize(
+    "points, message",
+    [
+        (np.empty((0, 2)), "initial_points is empty"),
+        (np.full((9, 2), np.nan), "initial_points must be finite"),
+        (np.zeros(5), r"initial_points must have shape \(K, 2\), got \(5,\)"),
+    ],
+)
+def test_unusable_initial_points_raise(points: np.ndarray, message: str) -> None:
+    """Empty and NaN points used to give a mesh of the boundary nodes alone."""
+    with pytest.raises(ValueError, match=message):
+        admesh.triangulate(Domain.from_polygon(UNIT), h_max=0.2, initial_points=points)
+
+
+def test_one_fixed_point_may_be_a_flat_pair() -> None:
+    domain = replace(Domain.from_polygon(UNIT), pfix=np.array([0.31, 0.47]))
+    mesh = admesh.triangulate(domain, h_max=0.2, quality_gate=None)
+    assert (mesh.nodes == [0.31, 0.47]).all(axis=1).sum() == 1
+
+    domain = replace(domain, pfix=np.array([[0.31, np.nan]]))
+    with pytest.raises(ValueError, match="Domain.pfix must be finite"):
+        admesh.triangulate(domain, h_max=0.2)
+
+
+def test_quality_gate_none_and_wrong_shape() -> None:
+    domain = Domain.from_polygon(UNIT)
+    off = admesh.triangulate(domain, h_max=0.3, quality_gate=None)
+    assert off.equals(admesh.triangulate(domain, h_max=0.3, quality_gate=(0.0, 0.0)))
+    with pytest.raises(ValueError, match="quality_gate must be a pair"):
+        admesh.triangulate(domain, h_max=0.3, quality_gate=0.3)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("boundary", ["fixed", "free"])
+def test_bounding_box_that_cuts_the_outline_warns(boundary: str) -> None:
+    domain = Domain.from_polygon(UNIT, bbox=(0.5, 0.0, 2.0, 1.0))
+    with pytest.warns(UserWarning, match="bounding box of the domain does not hold its outline"):
+        admesh.triangulate(domain, h_max=0.2, boundary=boundary, quality_gate=None)
+
+
+@pytest.mark.parametrize("h_max", [0.2, 1.2])
+def test_other_errors_of_the_solver_pass_through(h_max: float) -> None:
+    calls = 0
+
     def broken(p):
-        if len(p) > 50:
+        nonlocal calls
+        calls += 1
+        if calls > 1:  # the first call samples the field, before the solver starts
             raise ValueError("my own mistake")
-        return np.full(len(p), 0.1)
+        return np.full(len(p), h_max)
 
     domain = Domain(sdf=lambda p: np.hypot(p[:, 0], p[:, 1]) - 1.0, bbox=(-1.0, -1.0, 1.0, 1.0))
     with pytest.raises(ValueError, match="my own mistake"):
-        admesh.triangulate(domain, h_max=0.2, size_field=broken, quality_gate=(0.0, 0.0))
+        admesh.triangulate(domain, h_max=h_max, size_field=broken, quality_gate=(0.0, 0.0))

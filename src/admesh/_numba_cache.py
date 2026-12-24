@@ -7,9 +7,8 @@ system, ``njit(cache=True)`` raises ``RuntimeError: cannot cache function``.
 
 from __future__ import annotations
 
-import atexit
 import os
-import shutil
+import stat
 import tempfile
 
 
@@ -17,12 +16,32 @@ def _probe() -> None:
     """Never called; Numba looks for a cache directory when it wraps this."""
 
 
-def ensure_numba_cache() -> str | None:
-    """Give Numba a temporary cache directory if it has no other.
+def _own_directory() -> str:
+    """Return a cache directory in the temporary directory that only this user can write.
 
-    Returns the directory, or ``None`` if none was needed. It is removed when
-    the process ends. Without a writable temporary directory either, Numba is
-    switched off and the slower Python code runs.
+    It has the same name in every process, so that worker processes share it and
+    do not each leave one behind. If the name belongs to someone else, a fresh
+    directory is made.
+    """
+    user = os.getuid() if hasattr(os, "getuid") else "user"
+    path = os.path.join(tempfile.gettempdir(), f"admesh-numba-{user}")
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        pass
+    info = os.lstat(path)
+    private = not hasattr(os, "getuid") or (info.st_uid == user and not info.st_mode & 0o022)
+    if stat.S_ISDIR(info.st_mode) and private and os.access(path, os.W_OK):
+        return path
+    return tempfile.mkdtemp(prefix="admesh-numba-")
+
+
+def ensure_numba_cache() -> str | None:
+    """Give Numba a cache directory in the temporary directory if it has no other.
+
+    Returns the directory, or ``None`` if none was needed. Without a writable
+    temporary directory either, Numba is switched off and the slower Python code
+    runs.
     """
     try:
         import numba
@@ -34,12 +53,9 @@ def ensure_numba_cache() -> str | None:
     except RuntimeError:
         pass
     try:
-        path = tempfile.mkdtemp(prefix="admesh-numba-")
+        path = _own_directory()
     except OSError:
         numba.config.DISABLE_JIT = True
         return None
-    owner = os.getpid()
-    # A forked worker inherits this handler but must leave the directory alone.
-    atexit.register(lambda: os.getpid() == owner and shutil.rmtree(path, ignore_errors=True))
     numba.config.CACHE_DIR = path
     return path

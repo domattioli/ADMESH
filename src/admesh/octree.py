@@ -368,41 +368,47 @@ def locate(tree: Octree, pts: np.ndarray) -> np.ndarray:
 
     Notes
     -----
-    Never returns -1. Points are mapped to the deepest leaf containing them
-    via dict-ladder walk from max depth down to 0.
+    Never returns -1. Points are mapped to the deepest leaf containing them,
+    level by level from max depth down to 0.
     """
-    ix, iy, depth = tree.ix, tree.iy, tree.depth
-    s0 = tree.root_size
-    x0, y0 = tree.x0, tree.y0
+    return _leaf_finder(tree)(pts)
 
-    # Build dict (d, ix, iy) -> leaf index
-    leaf_dict = {}
-    for i, (d, x, y) in enumerate(zip(depth, ix, iy)):
-        leaf_dict[(int(d), int(x), int(y))] = i
 
-    max_depth = int(np.max(depth))
+def _leaf_finder(tree: Octree) -> Callable[[np.ndarray], np.ndarray]:
+    """Return :func:`locate` for one tree, with the lookup tables built once."""
+    ix, iy, depth = (np.asarray(v, dtype=np.int64) for v in (tree.ix, tree.iy, tree.depth))
     # Root cells per axis. A point on the far edge belongs to the last cell.
     n_x = int((ix >> depth).max()) + 1
     n_y = int((iy >> depth).max()) + 1
-    result = np.zeros(len(pts), dtype=np.intp)
+    levels = []  # deepest first: depth, sorted cell keys, their leaves
+    for d in range(int(depth.max()), -1, -1):
+        leaves = np.flatnonzero(depth == d)
+        if leaves.size:
+            keys = ix[leaves] * (n_y << d) + iy[leaves]
+            order = np.argsort(keys)
+            levels.append((d, keys[order], leaves[order]))
 
-    for m, (px, py) in enumerate(pts):
-        # Clamp to padded bbox
+    def find(pts: np.ndarray) -> np.ndarray:
         xmin, ymin, xmax, ymax = tree.bbox
-        px = np.clip(px, xmin, xmax)
-        py = np.clip(py, ymin, ymax)
-
-        # Start at max depth and walk up
-        for d in range(max_depth, -1, -1):
-            s_d = s0 / (2**d)
-            cell_ix = min(int((px - x0) / s_d), (n_x << d) - 1)
-            cell_iy = min(int((py - y0) / s_d), (n_y << d) - 1)
-
-            if (d, cell_ix, cell_iy) in leaf_dict:
-                result[m] = leaf_dict[(d, cell_ix, cell_iy)]
+        pts = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+        dx = np.clip(pts[:, 0], xmin, xmax) - tree.x0
+        dy = np.clip(pts[:, 1], ymin, ymax) - tree.y0
+        result = np.zeros(len(pts), dtype=np.intp)
+        left = np.arange(len(pts))
+        for d, keys, leaves in levels:
+            s_d = tree.root_size / (2**d)
+            cx = np.minimum((dx[left] / s_d).astype(np.int64), (n_x << d) - 1)
+            cy = np.minimum((dy[left] / s_d).astype(np.int64), (n_y << d) - 1)
+            key = cx * (n_y << d) + cy
+            at = np.minimum(np.searchsorted(keys, key), len(keys) - 1)
+            hit = keys[at] == key
+            result[left[hit]] = leaves[at[hit]]
+            left = left[~hit]
+            if not left.size:
                 break
+        return result
 
-    return result
+    return find
 
 
 def interpolate(tree: Octree, values: np.ndarray, pts: np.ndarray) -> np.ndarray:
@@ -444,54 +450,54 @@ def interpolate_smooth(tree: Octree, values: np.ndarray, pts: np.ndarray) -> np.
     ndarray
         Shape ``(M,)``, dtype ``float64``. Smoothly interpolated values.
     """
-    # Build adjacency list (precompute once)
-    edges, _ = leaf_graph(tree)
+    return _smooth_interpolator(tree, values)(pts)
 
-    # Build neighbor dict from edges
-    n_leaves = tree.n_leaves
-    neighbors = [[] for _ in range(n_leaves)]
-    if len(edges) > 0:
-        for i, j in edges:
-            neighbors[i].append(j)
-            neighbors[j].append(i)
 
-    # Precompute leaf centers and epsilon for IDW
+def _smooth_interpolator(tree: Octree, values: np.ndarray) -> SizeFieldFn:
+    """Return :func:`interpolate_smooth` for one tree and one set of values.
+
+    A size field is evaluated in every solver iteration, so the leaf adjacency
+    is built only once.
+    """
+    find = _leaf_finder(tree)
     centers = tree.centers  # (L, 2)
     v_min, v_max = np.min(values), np.max(values)
     eps = (tree.root_size * 1e-6) ** 2
 
-    result = np.zeros(len(pts), dtype=np.float64)
+    # Each leaf with its edge-adjacent neighbours, itself first.
+    around = [[i] for i in range(tree.n_leaves)]
+    for i, j in leaf_graph(tree)[0].tolist():
+        around[i].append(j)
+        around[j].append(i)
+    count = np.array([len(a) for a in around])
+    # One table per neighbourhood size; ``row`` is the place of a leaf in it.
+    row = np.zeros(tree.n_leaves, dtype=np.intp)
+    tables = {}
+    for n in np.unique(count):
+        leaves = np.flatnonzero(count == n)
+        row[leaves] = np.arange(len(leaves))
+        tables[int(n)] = np.array([around[i] for i in leaves], dtype=np.intp)
 
-    # IDW blend over neighborhood for each query point
-    for m, (px, py) in enumerate(pts):
-        # Locate containing leaf
-        leaf_idx = locate(tree, np.array([[px, py]]))
-        i = int(leaf_idx[0])
+    def blend(pts: np.ndarray) -> np.ndarray:
+        pts = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+        leaf = find(pts)
+        result = np.zeros(len(pts), dtype=np.float64)
+        for n, table in tables.items():
+            m = np.flatnonzero(count[leaf] == n)
+            if not m.size:
+                continue
+            near = table[row[leaf[m]]]  # (len(m), n)
+            d_sq = (pts[m, :1] - centers[near, 0]) ** 2 + (pts[m, 1:] - centers[near, 1]) ** 2
+            weights = 1.0 / (d_sq + eps)
+            weights /= weights.sum(axis=1, keepdims=True)
+            total = np.zeros(len(m))
+            for k in range(n):
+                total += weights[:, k] * values[near[:, k]]
+            result[m] = total
+        # Rounding must not leave the range of the leaf values.
+        return np.clip(result, v_min, v_max)
 
-        # Neighborhood = leaf + edge-adjacent neighbors
-        neighborhood = [i] + neighbors[i]
-
-        # Compute distances and weights
-        weights = np.zeros(len(neighborhood), dtype=np.float64)
-        for k, leaf_id in enumerate(neighborhood):
-            cx, cy = centers[leaf_id]
-            d_sq = (px - cx) ** 2 + (py - cy) ** 2
-            # IDW: weight = 1 / (d^2 + eps), avoid division by zero
-            weights[k] = 1.0 / (d_sq + eps)
-
-        # Normalize weights
-        w_sum = np.sum(weights)
-        weights /= w_sum
-
-        # Blend values
-        blended = 0.0
-        for k, leaf_id in enumerate(neighborhood):
-            blended += weights[k] * values[leaf_id]
-
-        # Clip to [v_min, v_max] to handle floating-point rounding
-        result[m] = np.clip(blended, v_min, v_max)
-
-    return result
+    return blend
 
 
 def octree_size_field(
@@ -577,5 +583,5 @@ def octree_size_field(
             np.clip(sizes, h_min, h_max, out=sizes)
 
     # Return smooth interpolation closure
-    return lambda pts: interpolate_smooth(tree, sizes, np.atleast_2d(np.asarray(pts, dtype=np.float64)))
+    return _smooth_interpolator(tree, sizes)
 

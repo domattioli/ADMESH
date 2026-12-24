@@ -11,6 +11,7 @@ from collections import Counter
 
 import numpy as np
 import pytest
+from shapely import Polygon
 
 import admesh
 from admesh import Domain, triangulate
@@ -166,3 +167,18 @@ def test_small_round_basin_keeps_a_width(radius):
     a = np.linspace(0.0, 2.0 * np.pi, 40)
     pts = np.vstack([r * radius * np.column_stack([np.cos(a), np.sin(a)]) for r in (0.0, 0.3, 0.6, 0.9)])
     np.testing.assert_allclose(field(pts), radius / 2, rtol=0.15)  # f_w = 2 r, h = f_w / (2 R)
+
+
+def test_a_creek_narrower_than_the_grid_does_not_refine_everything():
+    """The stray grid points in such a creek are no basins. Their depth became a width."""
+    a, half = np.deg2rad(45.0), 0.01
+    along, across = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+    start, end = np.array([1.9, 0.9]), np.array([1.9, 0.9]) + 0.8 * along
+    basin = Polygon([(0, 0), (2, 0), (2, 1), (0, 1)])
+    creek = Polygon([start - half * across, end - half * across, end + half * across, start + half * across])
+    outline = np.asarray(basin.union(creek).exterior.coords)[:-1]
+
+    mesh = triangulate(
+        Domain.from_polygon(outline), h_max=0.2, medial_method="vdt", max_iter=20, quality_gate=None
+    )
+    assert mesh.n_nodes < 120  # 88; with the stray points 223

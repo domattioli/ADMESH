@@ -114,7 +114,7 @@ The field checks run first. The checks on the whole shape run once every field i
 1. It converts every length to metres and rounds coordinates to the micrometre, which is what `fort.14` stores. The same shape in km and in m gives the same file.
 2. It draws circles and ellipses with straight edges of at most `h_max`, at least 8 per shape. The length and width stay exact. The area is a little smaller than that of the true curve.
 3. It builds an `admesh.Domain` and calls `admesh.triangulate` with a fixed seed. The same description gives the same bytes on the same machine and ADMESH build.
-4. It gives the outer boundary ADCIRC code 0 (mainland) and every other boundary code 1 (island with free slip). For an island without slip, replace its segment by one with code 11 (`BoundaryType.ISLAND`).
+4. It gives the outer boundary ADCIRC code 0 (mainland) and every other boundary code 1 (island with free slip). For an island without slip, replace its segment by one with code 11 (`BoundaryType.ISLAND_NO_SLIP`).
 
 The advisory quality gate of `triangulate` is off here, because a sharp corner in the outline limits triangle quality. Look at `mesh.quality.min()` before you use a mesh. For other meshing options, take the domain and call `triangulate` yourself:
 
