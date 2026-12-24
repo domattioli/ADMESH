@@ -4,6 +4,10 @@ The lattice spacing follows the size field only when a user field goes below
 ``h_max``. Each call here is compared bit for bit with the same pipeline run
 by hand at the spacing it had before that rule, so nothing platform dependent
 is stored.
+
+One case differs: ``channel_refine`` with a free boundary used ``h_max / 8`` and
+now uses the smallest size in its field. ``test_channel_refine.py`` checks that
+spacing against the field.
 """
 from __future__ import annotations
 
