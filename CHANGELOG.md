@@ -33,7 +33,11 @@ These fixes change some meshes. Each one has a named cause below.
 - Meshes changed by `balance_valence_triangles`.
 
 ### Faster
-- #216: `triangulate()` returns the same mesh, bit for bit, in less time. Whole calls on the WNAT test mesh (`h_max=0.5`) take about 1.7x less time for `boundary="fixed"` and 2.1x to 2.7x less for `boundary="free"`. ENPAC: 4.5x to 6.0x less for `"free"`, but only 1.0x to 1.2x for `"fixed"`, where placing the boundary nodes takes most of the time. Domains of a few hundred nodes take between the same time and 1.7x less. So the 2.0x goal is met for `"free"` and not for `"fixed"`. Set the environment variable `ADMESH_ACCEL=0` to run the reference solver loop instead.
+- #216: `triangulate()` returns the same mesh, bit for bit, in less time. Whole calls against the state before, one thread:
+  - WNAT test mesh (`h_max=0.5`), `boundary="fixed"`: 7.6 to 4.6 s with the C++ extension (1.65x), 10.2 to 4.7 s without it (2.2x). `boundary="free"`: 2.5x and 2.1x. So the 2.0x goal is met except for `"fixed"` with the extension.
+  - ENPAC outline (10,365 vertices, `h_max=1`), `boundary="fixed"`: 14.2 to 2.5 s, and 9.4 to 0.25 GB of memory.
+  - Domains of a few hundred nodes take between the same time and 1.7x less.
+  - Set the environment variable `ADMESH_ACCEL=0` to run the reference solver loop instead.
 
 ### Fixed
 - `size_field` and `user_contribs` finer than `h_max` are honoured. Before, the elements were 1.5 to 2.9 times as large as asked for. `h_min` alone no longer refines only the boundary. `medial_method` without `h_max` works in any unit. Invalid sizes (NaN, infinite, zero or negative) are replaced with a warning. If the smallest size needs too much memory, a larger one is used and a warning names both.
