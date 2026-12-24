@@ -1,9 +1,11 @@
-"""Structural gate of AGENTS.md on seeded random polygons with holes.
+"""Structural gate of AGENTS.md on seeded random polygons with holes and on awkward outlines.
 
 ``boundary="fixed"`` must give, for every valid domain: positive-area
 triangles inside the domain, a watertight boundary that covers every ring,
 every ring vertex as a node, and one boundary segment per ring. Coordinates
 far from the origin (projected metres) and tiny units must not change that.
+``boundary="free"`` may miss corners and narrow gaps, but its triangles must
+still be valid, inside the domain and closed off by the reported boundary.
 """
 from __future__ import annotations
 
@@ -193,3 +195,123 @@ def test_fixed_mode_keeps_every_domain_pfix_point(point):
     domain = replace(_domain_from_polygon([ring]), pfix=np.array([point]))
     m = admesh.triangulate(domain, h_max=0.2, seed=0, quality_gate=(0.0, 0.0))
     assert tuple(point) in {tuple(x) for x in m.nodes.tolist()}
+
+
+_BOX = [[0, 0], [1000, 0], [1000, 600], [0, 600]]
+#: Outlines a user can draw: slits, needles, almost touching rings, points on
+#: top of each other. All are valid polygons, with a diagonal of about 1 km.
+AWKWARD = {
+    "needle": [[[0, 0], [1000, 1], [0, 2]]],
+    "slit_almost_through": [[[0, 0], [1000, 0], [1000, 600], [500, 600], [500, 5], [490, 600],
+                             [0, 600]]],
+    "spike_outwards": [[[0, 0], [300, 0], [300, 200], [1000, 201], [300, 202], [300, 600],
+                        [0, 600]]],
+    "neck": [[[0, 0], [480, 0], [499, 300], [501, 300], [520, 0], [1000, 0], [1000, 600], [520, 600],
+              [501, 310], [499, 310], [480, 600], [0, 600]]],
+    "vertex_on_a_side": [[[0, 0], [500, 0], [1000, 0], [1000, 600], [0, 600]]],
+    "vertices_half_a_metre_apart": [[[0, 0], [1000, 0], [1000, 0.5], [1000, 600], [0, 600]]],
+    "vertices_a_hundredth_mm_apart": [[[0, 0], [1000, 0], [1000, 1e-5], [1000, 600], [0, 600]]],
+    "vertex_given_twice": [[[0, 0], [1000, 0], [1000, 0], [1000, 600], [0, 600]]],
+    "island_1_cm_from_the_coast": [_BOX, [[0.01, 200], [0.01, 400], [200, 400], [200, 200]]],
+    "island_corner_1_mm_from_the_coast": [_BOX, [[0.001, 300], [200, 400], [200, 200]]],
+    "islands_2_m_apart": [
+        _BOX,
+        [[300, 200], [300, 400], [499, 400], [499, 200]],
+        [[501, 200], [501, 400], [700, 400], [700, 200]],
+    ],
+    "island_3_m_wide": [_BOX, [[500, 300], [503, 300], [502, 303]]],
+}
+_TURN = np.array([[np.cos(0.7), -np.sin(0.7)], [np.sin(0.7), np.cos(0.7)]])
+
+
+@pytest.mark.filterwarnings("ignore:.*input boundary has edges down to")
+@pytest.mark.parametrize("frame", ["as_drawn", "turned_at_utm"])
+@pytest.mark.parametrize("name", AWKWARD)
+def test_awkward_outlines_pass_the_structural_gate(name, frame):
+    rings = [np.array(r, dtype=float) for r in AWKWARD[name]]
+    if frame == "turned_at_utm":
+        rings = [r @ _TURN.T + UTM for r in rings]
+    for h in (60.0, 20.0):
+        if name == "needle" and h == 60.0:
+            continue  # too coarse: no start node falls inside
+        m = admesh.triangulate(
+            _domain_from_polygon(rings), h_max=h, max_iter=40, seed=0, quality_gate=(0.0, 0.0)
+        )
+        assert _defects(m, rings) == []
+
+
+def _free_defects(mesh, rings, h):
+    """What must hold although ``boundary="free"`` may cut corners and close narrow gaps."""
+    bad = []
+    n, t = mesh.nodes, mesh.elements
+    domain = Polygon(rings[0], rings[1:])
+    p = n[t]
+    u, v = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]
+    area = 0.5 * (u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
+    if not (area > 0).all():
+        bad.append(f"{int((area <= 0).sum())} triangles without positive area")
+    if abs(shapely.union_all(shapely.polygons(p)).area - area.sum()) > 1e-6 * area.sum():
+        bad.append("triangles overlap")
+    if len(np.unique(t)) != len(n):
+        bad.append("unused nodes")
+    for name, points in (("node", n), ("centroid", p.mean(axis=1))):
+        off = shapely.distance(shapely.points(points), domain).max()
+        if off > 1e-3 * h:  # the solver's own boundary tolerance
+            bad.append(f"{name} {off / h:.2g} h outside the domain")
+    edges, count = np.unique(
+        np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1),
+        axis=0, return_counts=True,
+    )
+    if (count > 2).any():
+        bad.append("edge shared by more than two triangles")
+    if any(s.node_ids[0] != s.node_ids[-1] for s in mesh.boundaries):
+        bad.append("boundary segment does not repeat its first node")
+    seg = np.vstack([np.c_[s.node_ids[:-1], s.node_ids[1:]] for s in mesh.boundaries])
+    seg.sort(axis=1)
+    if not np.array_equal(seg[np.lexsort(seg.T[::-1])], edges[count == 1]):
+        bad.append("boundary segments do not list every boundary edge once")
+    return bad
+
+
+@pytest.mark.parametrize("scale, offset", [(1.0, 0.0), (100.0, 4e6), (1e-7, 0.0)],
+                         ids=["unit", "100m-utm", "tiny"])
+def test_free_mode_gives_valid_meshes_of_random_domains(scale, offset):
+    failed = {}
+    for seed in range(40):
+        rings, h = _random_rings(seed)
+        rings = [r * scale + offset for r in rings]
+        m = admesh.triangulate(
+            _domain_from_polygon(rings), h_max=h * scale, max_iter=60, seed=0,
+            boundary="free", quality_gate=(0.0, 0.0),
+        )
+        bad = _free_defects(m, rings, h * scale)
+        if bad:
+            failed[seed] = bad
+    assert not failed
+
+
+@pytest.mark.parametrize("offset", [0.0, UTM], ids=["local", "utm"])
+@pytest.mark.parametrize(
+    "options",
+    [{"channel_refine": True, "simplify": 0.05}, {"boundary": "free"}, {"medial_method": "octree"}],
+    ids=["fixed", "free", "medial"],
+)
+def test_the_callers_arrays_are_not_changed(options, offset):
+    """Meshing moves, thins and closes rings; it must do so on copies."""
+    given = {
+        "pts": np.array([[0, 0], [10, 0], [10, 10], [5, 10.01], [0, 10]], dtype=float) + offset,
+        "hole": np.array([[4, 4], [6, 4], [6, 6], [4, 6]], dtype=float) + offset,
+        "pfix": np.array([[2.0, 2.0]]) + offset,
+        "initial_points": np.random.default_rng(0).uniform(0, 10, (80, 2)) + offset,
+    }
+    before = {name: value.copy() for name, value in given.items()}
+    domain = replace(_domain_from_polygon([given["pts"], given["hole"]]), pts=given["pts"],
+                     holes=(given["hole"],), pfix=given["pfix"])
+    kw = {"h_max": 1.0, "max_iter": 20, "quality_gate": (0.0, 0.0), **options}
+    first = admesh.triangulate(domain, initial_points=given["initial_points"], **kw)
+    for name, value in given.items():
+        np.testing.assert_array_equal(value, before[name], err_msg=name)
+    # Nothing is remembered between calls either.
+    again = admesh.triangulate(domain, initial_points=given["initial_points"], **kw)
+    np.testing.assert_array_equal(again.nodes, first.nodes)
+    np.testing.assert_array_equal(again.elements, first.elements)

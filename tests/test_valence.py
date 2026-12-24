@@ -6,14 +6,17 @@ Issue #27: balance node valence via edge flipping.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
+from test_structural_fuzz import _random_rings
 
 import admesh
 from admesh.api import BoundarySegment, Mesh
 from admesh.boundary_types import BoundaryType
+from admesh.loaders import _domain_from_polygon
 from admesh.valence import (
     BalanceConfig,
     BalanceResult,
@@ -373,6 +376,36 @@ class TestFlipsKeepMeshValid:
         result = balance_valence_triangles(mesh)
         assert result.edges_flipped == 0
         np.testing.assert_array_equal(result.mesh.elements, elements)
+
+    @pytest.mark.filterwarnings("ignore:.*input boundary has edges down to")
+    def test_random_meshes_stay_valid(self):
+        """Meshes after one solver step: thin triangles next to holes and sharp corners."""
+        flips = 0
+        for seed in range(40):
+            rings, h = _random_rings(seed)
+            mesh = admesh.triangulate(
+                _domain_from_polygon(rings), h_max=min(h, 0.2), max_iter=1, seed=0,
+                quality_gate=(0.0, 0.0),
+            )
+            result = balance_valence_triangles(mesh)
+            assert (_signed_areas(result.mesh) > 0).all(), seed
+            _assert_same_region(mesh, result.mesh)
+
+            interior = np.setdiff1d(
+                np.arange(mesh.n_nodes), np.concatenate([s.node_ids for s in mesh.boundaries])
+            )
+            before, after = (
+                np.abs(np.bincount(m.elements.ravel(), minlength=mesh.n_nodes)[interior] - 6).sum()
+                for m in (mesh, result.mesh)
+            )
+            assert after <= before - result.edges_flipped, seed  # every flip pays off
+            flips += result.edges_flipped
+
+            # Degrees, metres or millimetres: the same flips.
+            for unit in (1e-7, 1e5):
+                scaled = balance_valence_triangles(replace(mesh, nodes=mesh.nodes * unit))
+                np.testing.assert_array_equal(scaled.mesh.elements, result.mesh.elements)
+        assert flips > 0
 
     def test_real_mesh_stays_valid(self):
         """Block_O (2811 nodes): flips happen and every triangle stays valid."""

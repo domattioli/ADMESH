@@ -6,6 +6,7 @@ import copy
 import io
 import json
 import math
+import random
 import re
 from collections import Counter
 from dataclasses import replace
@@ -349,6 +350,103 @@ def test_junk_gives_one_short_error(data: object) -> None:
     errors = _errors(data)
     assert 1 <= len(errors) <= description.MAX_ERRORS + 1
     assert all(len(e) < 400 and "\n" not in e for e in errors)
+
+
+_JUNK = [
+    None, True, 0, -1, 1e-320, 1e308, math.nan, -math.inf, 10**400, "", "1", "\ud800", b"x", [],
+    [[]], {}, {"x": 1, "y": 2}, {"x": math.nan, "y": []}, {"shape": "circle"}, {1: 2}, (1, 2), set(),
+    object(), 1 + 2j, [1, 2], [[0, 0]] * 3, [[0, 0], [1e4, 0], [1e4, 1e4]],
+    {"shape": "polygon", "vertices": [[0, 0]] * 999}, 3.3, 0.001,
+]  # fmt: skip
+
+
+def _paths(node: object, path: tuple = ()) -> list[tuple]:
+    """Where every field of ``node`` is, as the keys that lead to it."""
+    if not isinstance(node, (dict, list)):
+        return [path]
+    items = node.items() if isinstance(node, dict) else enumerate(node)
+    return [path, *(p for key, value in items for p in _paths(value, (*path, key)))]
+
+
+def test_junk_at_random_places_is_accepted_or_refused_with_readable_errors() -> None:
+    """One to three fields replaced, removed or added at a time, at every depth."""
+    island = {"shape": "polygon", "vertices": [[-3, 0], [-2, 0], [-2, 1]]}
+    base = {**BAY, "islands": [*BAY["islands"], island], "h_min": 0.1}
+    places = _paths(base)[1:]
+    refused = 0
+    for seed in range(1500):
+        rng = random.Random(seed)
+        data = copy.deepcopy(base)
+        for *parents, last in rng.sample(places, rng.randint(1, 3)):
+            node = data
+            try:
+                for key in parents:
+                    node = node[key]
+                match rng.choice(["replace"] * 6 + ["remove", "add"]):
+                    case "replace":
+                        node[last] = rng.choice(_JUNK)
+                    case "remove":
+                        del node[last]
+                    case "add":
+                        node[rng.choice(["radius", 5, None, "a b"])] = 1
+            except (KeyError, IndexError, TypeError):
+                pass  # an earlier change removed this place
+        try:
+            compiled = compile_description(data)
+        except DescriptionError as exc:
+            refused += 1
+            assert 1 <= len(exc.errors) <= description.MAX_ERRORS + 1, seed
+            assert all(len(e) < 400 and "\n" not in e for e in exc.errors), seed
+            str(exc).encode()  # no lone surrogates: the text goes to a model or a log
+        else:
+            assert compiled.domain.pts is not None and np.isfinite(compiled.domain.pts).all(), seed
+            assert 0 < compiled.h_max < math.inf, seed
+    assert 1000 < refused < 1500
+
+
+def _random_description(rng: random.Random) -> dict:
+    def shape(size: float) -> dict:
+        kind = rng.choice(["circle", "ellipse", "rectangle"])
+        if kind == "circle":
+            return {"shape": kind, "diameter": size}
+        width = round(size * rng.uniform(0.3, 1), 3)
+        heading = rng.choice([0, 45, 90, 213.7])
+        return {"shape": kind, "length": size, "width": width, "heading": heading}
+
+    outer = shape(10)
+    if rng.random() < 0.3:
+        angles = sorted(rng.uniform(0, 2 * math.pi) for _ in range(rng.randint(3, 12)))
+        outer = {"shape": "polygon", "vertices": [
+            [round(7 + r * math.cos(a), 3), round(-3 + r * math.sin(a), 3)]
+            for a, r in ((a, rng.uniform(2.5, 5)) for a in angles)
+        ]}  # fmt: skip
+    islands = [
+        {**shape(round(rng.uniform(0.5, 2), 2)), "position": {
+            "direction": rng.choice(["north", "southeast", "west"]),
+            "distance": round(rng.uniform(0, 4), 2),
+        }} for _ in range(rng.randint(0, 3))
+    ]  # fmt: skip
+    h_max = round(rng.uniform(0.2, 0.7), 2)
+    data = {"units": "km", "outer": outer, "islands": islands, "h_max": h_max}
+    if rng.random() < 0.3:
+        data["h_min"] = round(rng.uniform(0.1, 0.2), 2)
+    return data
+
+
+def test_every_accepted_description_meshes_and_fills_its_domain() -> None:
+    """The checks before meshing must refuse everything the mesher cannot do."""
+    meshed = 0
+    for seed in range(40):
+        data = _random_description(random.Random(seed))
+        try:
+            domain = compile_description(data).domain
+        except DescriptionError:
+            continue
+        mesh = mesh_from_description(data)
+        _assert_fills_domain(mesh, domain)
+        assert [int(b.bc_type) for b in mesh.boundaries] == [0] + [1] * len(data["islands"]), seed
+        meshed += 1
+    assert meshed >= 10
 
 
 def test_long_thin_outline_is_refused_before_meshing() -> None:
