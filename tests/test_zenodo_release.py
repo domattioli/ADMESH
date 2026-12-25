@@ -140,6 +140,18 @@ def test_open_draft_stops_before_any_write(zr, release):
     assert fake.writes == []
 
 
+def test_unfinished_edit_blocks_only_on_the_newest_version(zr, release):
+    fake = FakeZenodo()
+    fake.mine.append({"id": 8, "conceptrecid": "9", "submitted": True, "state": "inprogress"})
+    release(fake)
+    assert fake.published
+    fake = FakeZenodo()
+    fake.mine[0]["state"] = "inprogress"
+    with pytest.raises(zr.ReleaseError, match="open draft"):
+        release(fake)
+    assert fake.writes == []
+
+
 def test_draft_that_is_not_new_is_never_deleted(zr, release):
     fake = FakeZenodo(new_id="10")
     with pytest.raises(zr.ReleaseError, match="not a new draft"):

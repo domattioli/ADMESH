@@ -178,7 +178,11 @@ def run(root, repo, tag, mode, concept, token):
               f"created {d.get('created')}, modified {d.get('modified')}, "
               f"files {[f.get('filename') for f in d.get('files', [])]}")
     latest = max(done, key=lambda d: int(d["id"]))
-    open_drafts = [d for d in mine if not d.get("submitted") or d.get("state") == "inprogress"]
+    # An unfinished edit of an older published version does not stop a new version.
+    open_drafts = [
+        d for d in mine
+        if not d.get("submitted") or (d is latest and d.get("state") == "inprogress")
+    ]
     check_ready(latest, open_drafts, tag, mode)
 
     answer = call("POST", f"{HOST}/deposit/depositions/{latest['id']}/actions/newversion", token)
