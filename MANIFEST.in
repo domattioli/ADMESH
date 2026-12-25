@@ -62,6 +62,6 @@ exclude docs/HOOKS-AUDIT.md
 exclude docs/persistence_journal.md
 exclude docs/upstream/DOMI_SYNC_FROM_GH_DEPENDENCY.md
 prune docs/governance
-prune zenodo/patches
+prune zenodo
 global-exclude .zenodo.json
 # <<< release-ignore:end

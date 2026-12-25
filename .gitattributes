@@ -57,7 +57,7 @@ docs/HOOKS-AUDIT.md export-ignore
 docs/persistence_journal.md export-ignore
 docs/upstream/DOMI_SYNC_FROM_GH_DEPENDENCY.md export-ignore
 docs/governance/ export-ignore
-zenodo/patches/ export-ignore
+zenodo/ export-ignore
 .zenodo.json export-ignore
 # <<< release-ignore:end
 
