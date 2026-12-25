@@ -37,7 +37,7 @@ class FakeZenodo:
         if open_draft:
             self.mine.append({"id": 12, "conceptrecid": "9", "submitted": False})
 
-    def __call__(self, method, url, token, body=None, raw=None, accept=None):
+    def __call__(self, method, url, token, body=None, raw=None):
         path = url.removeprefix(API)
         self.log.append((method, path))
         if path.startswith("/deposit/depositions?"):
@@ -179,6 +179,29 @@ def test_bad_input_makes_no_request(zr, release, tag, mode):
 def test_token_goes_to_zenodo_only(zr):
     with pytest.raises(zr.ReleaseError, match="refused"):
         zr.call("GET", "https://zenodo.org.example/api/x", "token")
+
+
+@pytest.mark.parametrize(("path", "accept"), [
+    ("/records/11/draft", "application/vnd.inveniordm.v1+json"),
+    ("/deposit/depositions/11", "application/json"),
+])
+def test_record_requests_ask_for_the_new_format(zr, monkeypatch, path, accept):
+    class Answer:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    seen = []
+    monkeypatch.setattr(zr.urllib.request, "urlopen", lambda r, timeout: seen.append(r) or Answer())
+    zr.call("GET", API + path, "token")
+    assert seen[0].get_header("Accept") == accept
 
 
 def test_two_pictures_are_refused(zr, release):

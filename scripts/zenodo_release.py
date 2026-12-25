@@ -45,13 +45,17 @@ class ReleaseError(Exception):
     """A check or a request failed."""
 
 
-def call(method, url, token, body=None, raw=None, accept="application/json"):
+def call(method, url, token, body=None, raw=None):
     """Send one request and return the decoded JSON answer (``{}`` if empty)."""
     if not url.startswith(HOST + "/"):
         raise ReleaseError(f"refused to send the token to {url}")
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
     request = urllib.request.Request(url, data=data, method=method)
     request.add_header("Authorization", f"Bearer {token}")
+    # Without this type Zenodo answers record requests in its older format, which
+    # has no preview setting.
+    records = url.startswith(f"{HOST}/records/")
+    accept = "application/vnd.inveniordm.v1+json" if records else "application/json"
     request.add_header("Accept", accept)
     if data is not None:
         kind = "application/octet-stream" if raw is not None else "application/json"
