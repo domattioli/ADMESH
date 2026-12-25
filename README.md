@@ -1,7 +1,8 @@
-<!-- Holiday picture. Take it down in January 2027: the Delaware Bay animation and its note are at the top of README.md at tag v1.3.0. -->
 <h1 align="center">
-  <img src="https://raw.githubusercontent.com/domattioli/ADMESH/main/docs/assets/hero/happy_holidays_tri.jpg" alt="A Happy Holidays card: a decorated tree in snow under a full moon, drawn as a triangle mesh." width="420">
+  <img src="https://raw.githubusercontent.com/domattioli/ADMESH/main/docs/assets/hero/admesh_delbay_hero.gif" alt="Animation of a Delaware Bay mesh in three stages: starting points, truss relaxation as in DistMesh, then Laplacian smoothing, which is not part of the package. Element color tracks quality from magenta (poor) to cyan (equilateral)." width="100%">
 </h1>
+
+<p align="center"><sub>The last stage of the animation, Laplacian smoothing, is not part of the package.</sub></p>
 
 <p align="center">
   <strong>An ADvanced, automatic unstructured MESH generator for 2D shallow-water models</strong>
