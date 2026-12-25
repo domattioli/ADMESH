@@ -172,6 +172,11 @@ def run(root, repo, tag, mode, concept, token):
     done = [d for d in mine if d.get("submitted")]
     if not done:
         raise ReleaseError(f"no published version of record {concept} belongs to this token")
+    for d in mine:
+        print(f"record {d['id']}: version {d.get('metadata', {}).get('version')}, "
+              f"submitted {d.get('submitted')}, state {d.get('state')}, "
+              f"created {d.get('created')}, modified {d.get('modified')}, "
+              f"files {[f.get('filename') for f in d.get('files', [])]}")
     latest = max(done, key=lambda d: int(d["id"]))
     open_drafts = [d for d in mine if not d.get("submitted") or d.get("state") == "inprogress"]
     check_ready(latest, open_drafts, tag, mode)
