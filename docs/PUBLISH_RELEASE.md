@@ -46,6 +46,31 @@ Use `--no-pypi`: a published GitHub release starts
 PyPI. Without the option the script uploads everything in `dist/` as well. An
 upload to PyPI cannot be undone.
 
+## Zenodo and the picture
+
+`.github/workflows/zenodo-metadata.yml` puts each release on Zenodo with its
+source archive and a picture. Zenodo shows the picture as the preview.
+
+Once per repository:
+
+1. Run the workflow **Zenodo** by hand with the mode `release-test` and an
+   existing tag. It makes a draft on Zenodo, checks it and deletes it.
+2. Switch off the repository in Zenodo under Account, GitHub. Otherwise each
+   release gets two records.
+3. Set the repository variable `ZENODO_UPLOAD` to `true`.
+
+For each release:
+
+1. Before the tag, add the picture as `zenodo/images/vX.Y.Z.jpg` (or `.png`).
+   Without it, Zenodo shows the archive.
+2. Set the version and the text in `.zenodo.json`.
+3. Publish the GitHub release. The workflow does the rest.
+
+To show the picture in the text of the GitHub release, use its address at the tag:
+`https://raw.githubusercontent.com/domattioli/ADMESH/vX.Y.Z/zenodo/images/vX.Y.Z.jpg`
+
+A published version on Zenodo cannot be deleted.
+
 ## Check
 
 - <https://github.com/domattioli/ADMESH/releases>
