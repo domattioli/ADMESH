@@ -127,6 +127,11 @@ def edit(entry, mode, token):
         off = [name for name in differences(want, saved) if not (entry.get("open") and name in ("access.embargo", "access.status"))]
         if off:
             print(f"record {entry['id']}: saved otherwise than sent: {off}")
+            if "metadata.description" in off and not entry.get("private"):
+                x, y = want["metadata"]["description"], saved["metadata"].get("description", "")
+                at = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+                print(f"record {entry['id']}: sent  {x[max(0, at - 60):at + 700]!r}")
+                print(f"record {entry['id']}: saved {y[max(0, at - 60):at + 700]!r}")
         if entry.get("open") and (saved["access"].get("files") != "public" or saved["access"].get("embargo", {}).get("active")):
             raise Refused("the files are not open in the draft")
         if found != expected or off:
