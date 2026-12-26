@@ -33,6 +33,9 @@ on:
           - discard
           - release-test
           - release-publish
+          - edit-look
+          - edit-test
+          - edit-publish
         default: dry-run
 
 permissions:
@@ -69,7 +72,7 @@ jobs:
 
   patch:
     name: Patch record metadata
-    if: github.event_name == 'workflow_dispatch' && !startsWith(inputs.mode, 'release-')
+    if: github.event_name == 'workflow_dispatch' && !startsWith(inputs.mode, 'release-') && !startsWith(inputs.mode, 'edit-')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -87,3 +90,24 @@ jobs:
         run: |
           printf '::add-mask::%s\n' "$ZENODO_TOKEN"
           python scripts/zenodo_patch.py
+
+  edit:
+    name: Edit one field of published records
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'edit-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: zenodo-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Edit records
+        env:
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+          EDIT: ${{ inputs.mode }}
+        run: MODE="${EDIT#edit-}" python scripts/zenodo_edit.py
