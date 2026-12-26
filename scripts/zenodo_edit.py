@@ -121,7 +121,7 @@ def edit(entry, mode, token):
         saved = need("GET", f"{url}/draft", token)
         if saved.get("errors"):
             raise Refused("Zenodo reports errors in the draft")
-        expected = [name for name, keys in (("access.embargo", ("embargo_until", "open")), ("access.files", ("open",)), ("access.status", ("open",)), ("metadata.description", ("description", "text"))) if any(k in entry for k in keys)]
+        expected = [name for name, keys in (("access.embargo", ("embargo_until", "open")), ("access.files", ("open",)), ("access.status", ("open",)), ("metadata.description", ("description", "text"))) if any(entry.get(k) for k in keys)]
         found = differences(draft, saved)
         print(f"record {entry['id']}: changed fields {found}")
         off = [name for name in differences(want, saved) if not (entry.get("open") and name in ("access.embargo", "access.status"))]
