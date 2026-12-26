@@ -14,11 +14,12 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 import zenodo_release
-from zenodo_release import HOST, OLD_IDENTITY, ReleaseError, fill_draft
+from zenodo_release import HOST, ReleaseError
 
 PLAN = Path(__file__).resolve().parent.parent / "zenodo" / "edits" / "version.json"
 
@@ -52,6 +53,22 @@ def closed(record, until):
     return access.get("files") == "restricted" and bool(embargo.get("active")) and embargo.get("until") == until
 
 
+def upload(draft, paths, token):
+    """Replace the files of the draft and compare what Zenodo stored."""
+    base = f"{HOST}/records/{draft}/draft/files"
+    for old in call("GET", base, token).get("entries", []):
+        call("DELETE", f"{base}/{urllib.parse.quote(old['key'], safe='')}", token)
+    for path in paths:
+        key = urllib.parse.quote(path.name, safe="")
+        call("POST", base, token, [{"key": path.name}])
+        call("PUT", f"{base}/{key}/content", token, raw=path.read_bytes())
+        call("POST", f"{base}/{key}/commit", token)
+    sent = {p.name: "md5:" + hashlib.md5(p.read_bytes()).hexdigest() for p in paths}
+    if {e["key"]: e.get("checksum") for e in call("GET", base, token)["entries"]} != sent:
+        raise ReleaseError("the stored files differ")
+    print("files", sorted(sent))
+
+
 def run(plan, mode, token):
     if mode not in ("test", "publish") or not token:
         raise ReleaseError("MODE (test or publish) and ZENODO_TOKEN are needed")
@@ -70,13 +87,6 @@ def run(plan, mode, token):
         raise ReleaseError("Zenodo made no new draft")
     url, published = f"{HOST}/deposit/depositions/{draft}", False
     try:
-        old = call("GET", url, token)["metadata"]
-        # Zenodo itself refuses the dates that it hands out for this old record.
-        print("left out", json.dumps(old.get("dates")))
-        metadata = {k: v for k, v in old.items() if k not in (*OLD_IDENTITY, "dates")}
-        metadata.update(version=plan["version"], publication_date=plan["date"], description=plan["description"],
-                        access_right="embargoed", embargo_date=plan["embargo_until"])
-        metadata.update(plan.get("metadata", {}))
         with tempfile.TemporaryDirectory() as folder:
             files = []
             for address, digest in plan["files"]:
@@ -85,13 +95,22 @@ def run(plan, mode, token):
                 if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                     raise ReleaseError(f"{path.name} has another sha256")
                 files.append(path)
-            zenodo_release.call = call  # the uploads are tried again too
-            fill_draft(draft, files, None, metadata, token)
-        record = call("GET", f"{HOST}/records/{draft}/draft", token)
+            upload(draft, files, token)
+        here = f"{HOST}/records/{draft}/draft"
+        want = call("GET", here, token)
+        want["access"] = before["access"]
+        want["metadata"] = {**before["metadata"], "version": plan["version"], "publication_date": plan["date"], "description": plan["description"]}
+        call("PUT", here, token, {k: want[k] for k in ("access", "files", "metadata", "custom_fields", "pids") if k in want})
+        record = call("GET", here, token)
+        if record.get("errors"):
+            raise ReleaseError(f"Zenodo reports errors in the draft: {record['errors']}")
         print("access", json.dumps(record.get("access"), sort_keys=True))
         new = record["metadata"]
-        print("changed", sorted(k for k in set(new) | set(before["metadata"]) if new.get(k) != before["metadata"].get(k)))
-        print("rights", [r.get("id") or r.get("title") for r in new.get("rights", [])], "title", new.get("title"))
+        changed = sorted(k for k in set(new) | set(before["metadata"]) if new.get(k) != before["metadata"].get(k))
+        print("changed", changed)
+print("authors", len(new.get("creators", [])), "rights", [r.get("id") or r.get("title") for r in new.get("rights", [])], "title", new.get("title"))
+        if set(changed) - {"version", "publication_date", "description"}:
+            raise ReleaseError("more changed than the version, the date and the text")
         if not closed(record, plan["embargo_until"]):
             raise ReleaseError("the files of the draft would not be closed")
         if mode == "publish":
