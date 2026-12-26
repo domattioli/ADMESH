@@ -36,6 +36,8 @@ on:
           - edit-look
           - edit-test
           - edit-publish
+          - closed-test
+          - closed-publish
         default: dry-run
 
 permissions:
@@ -72,7 +74,7 @@ jobs:
 
   patch:
     name: Patch record metadata
-    if: github.event_name == 'workflow_dispatch' && !startsWith(inputs.mode, 'release-') && !startsWith(inputs.mode, 'edit-')
+    if: github.event_name == 'workflow_dispatch' && !startsWith(inputs.mode, 'release-') && !startsWith(inputs.mode, 'edit-') && !startsWith(inputs.mode, 'closed-')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -111,3 +113,23 @@ jobs:
           ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
           EDIT: ${{ inputs.mode }}
         run: MODE="${EDIT#edit-}" python scripts/zenodo_edit.py
+  closed:
+    name: Add a version with closed files
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'closed-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: zenodo-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Add the version
+        env:
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+          STEP: ${{ inputs.mode }}
+        run: MODE="${STEP#closed-}" python scripts/zenodo_closed_version.py

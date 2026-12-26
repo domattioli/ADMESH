@@ -1,0 +1,17 @@
+{
+ "record": "20519657",
+ "version": "0.10.0",
+ "date": "2026-12-25",
+ "embargo_until": "2027-02-01",
+ "description": "<p>Valence is a registry of unstructured meshes for coastal and ocean models. Meshes in this field are often exchanged by email, without a record of their origin, modification history or validation status. Valence documents what is known about each mesh and accepts community contributions. Mesh files are available by invitation. The Python package includes an MCP server for AI agents.</p>",
+ "files": [
+  [
+   "https://files.pythonhosted.org/packages/05/30/1044be57f7a1b8ad53dcc18279c3fd94d2078a9bd94e04a5790cd60af9c9/valence_domains-0.10.0-py3-none-any.whl",
+   "755c58be9a89c4c0a501d404c2d3fb7a77ebeff28c98eedba5c5ea592c832c8f"
+  ],
+  [
+   "https://files.pythonhosted.org/packages/ff/72/474488909cbea00cc96bc5a5f9745301ff614ee43fad0610a109fc6b35df/valence_domains-0.10.0.tar.gz",
+   "935f345f03a9c1a465cbd5d3baa6f64e190a499dd91049995034b44d030723e6"
+  ]
+ ]
+}
