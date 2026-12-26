@@ -71,7 +71,9 @@ def run(plan, mode, token):
     url, published = f"{HOST}/deposit/depositions/{draft}", False
     try:
         old = call("GET", url, token)["metadata"]
-        metadata = {k: v for k, v in old.items() if k not in OLD_IDENTITY}
+        # Zenodo itself refuses the dates that it hands out for this old record.
+        print("left out", json.dumps(old.get("dates")))
+        metadata = {k: v for k, v in old.items() if k not in (*OLD_IDENTITY, "dates")}
         metadata.update(version=plan["version"], publication_date=plan["date"], description=plan["description"],
                         access_right="embargoed", embargo_date=plan["embargo_until"])
         metadata.update(plan.get("metadata", {}))
