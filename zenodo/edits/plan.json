@@ -1,25 +1,15 @@
 [
  {
-  "id": "20519657",
-  "private": true,
-  "description": [
-   [
-    "<p>Secret</p>",
-    "<p>Valence is a registry of unstructured meshes for coastal and ocean models. Meshes in this field are often exchanged by email, without a record of their origin, modification history or validation status. Valence documents what is known about each mesh and accepts community contributions. Mesh files are available by invitation. An MCP server for AI agents is in development.</p>"
-   ]
-  ]
+  "id": "25312835",
+  "description": []
  },
  {
   "id": "24043781",
-  "description": [
-   [
-    "<h3>This release (0.1.0)</h3><h4>Added</h4>",
-    "<h3>This release (0.1.1)</h3><h4>Changed</h4><ul><li>The DOI for all versions is in the citation files and the README. The code is the same as in 0.1.0.</li></ul><h4>Added in 0.1.0</h4>"
-   ],
-   [
-    "Roadmap at 0.1.0",
-    "Roadmap at 0.1.1"
-   ]
-  ]
+  "description": []
+ },
+ {
+  "id": "20519657",
+  "private": true,
+  "description": []
  }
 ]
