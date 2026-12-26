@@ -3,8 +3,8 @@
   "id": "25621545",
   "description": [
    [
-    "<h3>Roadmap at 2.0.0</h3>",
-    "<h4>Benchmark</h4><p>Median time to read a fort.14 file, and peak memory:</p><ul><li>ENPAC2003 (531,680 elements): CHILmesh 0.47 s, 0.16 GiB; ADCIRCpy 1.2.7 0.93 s, 0.39 GiB; OCSMesh 3.2.0 2.87 s, 0.69 GiB.</li><li>EC2015 (3,770,720 elements): 3.66 s, 0.35 GiB; 5.17 s, 1.55 GiB; 17.87 s, 3.11 GiB.</li><li>STOFS2D-Global (24,875,336 elements): 21.7 s, 1.55 GiB; 30.6 s, 8.42 GiB; 122.6 s, 19.0 GiB.</li></ul><p>Default settings, reading only, without building adjacency. Method and limits: <a href=\"https://github.com/domattioli/CHILmesh/releases/tag/v2.0.0\">release notes</a>.</p><h3>Roadmap at 2.0.0</h3>"
+    "<p>Median time to read a fort.14 file, and peak memory:</p><ul><li>ENPAC2003 (531,680 elements): CHILmesh 0.47 s, 0.16 GiB; ADCIRCpy 1.2.7 0.93 s, 0.39 GiB; OCSMesh 3.2.0 2.87 s, 0.69 GiB.</li><li>EC2015 (3,770,720 elements): 3.66 s, 0.35 GiB; 5.17 s, 1.55 GiB; 17.87 s, 3.11 GiB.</li><li>STOFS2D-Global (24,875,336 elements): 21.7 s, 1.55 GiB; 30.6 s, 8.42 GiB; 122.6 s, 19.0 GiB.</li></ul>",
+    "<p>Median time to read a fort.14 file, and peak memory. Lower is better.</p><table><thead><tr><th>Mesh</th><th>Elements</th><th>CHILmesh 2.0.0</th><th>ADCIRCpy 1.2.7</th><th>OCSMesh 3.2.0</th></tr></thead><tbody><tr><td>ENPAC2003</td><td>531,680</td><td>0.47 s, 0.16 GiB</td><td>0.93 s, 0.39 GiB</td><td>2.87 s, 0.69 GiB</td></tr><tr><td>EC2015</td><td>3,770,720</td><td>3.66 s, 0.35 GiB</td><td>5.17 s, 1.55 GiB</td><td>17.87 s, 3.11 GiB</td></tr><tr><td>STOFS2D-Global</td><td>24,875,336</td><td>21.7 s, 1.55 GiB</td><td>30.6 s, 8.42 GiB</td><td>122.6 s, 19.0 GiB</td></tr></tbody></table>"
    ]
   ]
  }
