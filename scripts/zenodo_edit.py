@@ -34,7 +34,7 @@ class Refused(Exception):
 def call(method, url, token, body=None):
     request = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), method=method)
     request.add_header("Authorization", f"Bearer {token}")
-    request.add_header("Accept", "application/json")
+    request.add_header("Accept", "application/vnd.inveniordm.v1+json")
     request.add_header("User-Agent", "zenodo-edit/1.0")
     request.add_header("Content-Type", "application/json")
     try:
