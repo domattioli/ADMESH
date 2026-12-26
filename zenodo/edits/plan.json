@@ -1,1 +1,98 @@
-[{"id":"20519657","private":true,"embargo_until":"2027-02-01"}]
+[
+ {
+  "id": "25621545",
+  "description": [
+   [
+    "CHILmesh is a Python toolkit for two-dimensional triangular, quadrilateral and mixed-element meshes, designed so the meshes it builds and edits can be used by hydrodynamic models such as ADCIRC. ",
+    "CHILmesh is a Python library for storing, editing, assessing and visualizing two-dimensional meshes of triangular, quadrilateral or mixed elements. It prepares meshes for hydrodynamic models such as ADCIRC and does not run simulations. It was developed to address a need for quadrilateral mesh data structures in the authors' research. The name refers to the Computational Hydrodynamics and Informatics Laboratory (CHIL) at The Ohio State University, where the original MATLAB version was written. "
+   ],
+   [
+    "issues/289\">#289</a>).</li>",
+    "issues/289\">#289</a>); an MCP server that gives AI agents access to the package (<a href=\"https://github.com/domattioli/CHILmesh/issues/286\">#286</a>).</li>"
+   ],
+   [
+    "tools that let AI assistants open, check, smooth and convert meshes (<a href=\"https://github.com/domattioli/CHILmesh/issues/286\">#286</a>); a GPU view",
+    "a GPU view"
+   ]
+  ]
+ },
+ {
+  "id": "25617185",
+  "description": [
+   [
+    "This is a Python implementation, with an optional C++ step, of the ADMESH unstructured triangular mesh generator for two-dimensional shallow-water models (Conroy, Kubatko and West, 2012). It ports the 13 modules of the original MATLAB library,",
+    "ADMESH (ADvanced, automatic unstructured MESH generator) generates two-dimensional triangular meshes of coastal and ocean domains for shallow-water models such as ADCIRC. This package is a Python implementation, with an optional C++ step, of the original MATLAB library (Conroy, Kubatko and West, 2012). It was developed to remove the dependence on a MATLAB license and to provide the method in versioned, citable releases.</p>\n<p>It ports the 13 modules of the original library,"
+   ],
+   [
+    "comparison with ADMESH+ v3 and GMesh from the published papers (<a href=\"https://github.com/domattioli/ADMESH/issues/186\">#186</a>).",
+    "Evaluation against other unstructured mesh generators (<a href=\"https://github.com/domattioli/ADMESH/issues/186\">#186</a>); an MCP server that gives AI agents access to the package."
+   ]
+  ]
+ },
+ {
+  "id": "25642900",
+  "description": [
+   [
+    "<strong>agents-inc</strong>: Run your AI subscriptions like a small company you direct: a Lead splits each request among Workers, and you stay in charge of what gets accepted. It is a Python package that hands work from one AI coding session to other models and checks the result before anyone accepts it. It supports Claude, Codex, Gemini, Mistral and OpenRouter capacity, so you can delegate as you please across subscriptions. A four-rung ladder (Principal, Senior, Associate, Junior) sets the model management. ",
+    "<strong>agents-inc</strong> is a Python package for carrying out long-horizon tasks with AI models from several providers. It organizes the models as a company: four ranks (Principal, Senior, Associate, Junior) structure how a task is planned, delegated and reviewed. It was developed to distribute work across subscriptions, to obtain independent review of results and to compare the judgment of differently biased models. It is experimental, and its effect on token use has not been measured. It includes an MCP server, through which a trusted client can dispatch tasks, check their status and retrieve results.</p>\n<p>It supports Claude, Codex, Gemini, Mistral and OpenRouter capacity. "
+   ],
+   [
+    " The project is experimental, and no measurements of efficacy have been benchmarked yet.</p>",
+    "</p>"
+   ]
+  ]
+ },
+ {
+  "id": "25621065",
+  "description": [
+   [
+    "QuADMESH converts two-dimensional triangular meshes of hydrodynamic domains into quadrilaterals. It is a Python port of the QuADMESH+ method, published by Mattioli in a 2017 thesis. It merges adjacent triangle pairs one element layer at a time, from the innermost layer outward toward the boundary. The conversion leaves no interior residual triangle and returns a quad-pure mesh by default. ",
+    "QuADMESH (Quadrangular ADvanced MESH generator) converts two-dimensional triangular meshes of hydrodynamic domains into quadrilateral meshes. It is a Python implementation of the QuADMESH+ method (Mattioli, 2017), which merges triangle pairs one element layer at a time, from the innermost layer outward to the boundary. Its objective is a robust, freely available quadrilateral mesh generator for hydrodynamic modeling. Triangles that cannot be paired are moved to the domain boundary, which suits the output to mixed-element meshing. By default, these are also converted, which yields a fully quadrilateral mesh; an option retains them. "
+   ],
+   [
+    "issues/90\">#90</a>).</li>",
+    "issues/90\">#90</a>); an MCP server that gives AI agents access to the package.</li>"
+   ]
+  ]
+ },
+ {
+  "id": "25312835",
+  "description": [
+   [
+    "structured-gist is an agent skill that renders explanations and process recaps from agentic-AI tools as nested lecture-note outlines instead of paragraphs. Every node takes one of four fixed roles, marked by glyph and depth: concept (<code>-</code>), attribute (<code>▸</code>), enumerator (<code>I.</code>/<code>A.</code>/<code>i.</code>/<code>a.</code>) and explanation (<code>↪</code>), so prose stays confined to explanation leaves. A deterministic linter checks each outline against 16 structural rules; ",
+    "structured-gist is an agent skill that renders explanations and recaps from AI agents as nested outlines instead of paragraphs. Each level has a fixed role: concept (<code>-</code>), attribute (<code>▸</code>), enumerator (<code>I.</code>/<code>A.</code>/<code>i.</code>/<code>a.</code>) or explanation (<code>↪</code>). It was developed because agent output is often verbose and obscures the decisions required of the reader. A deterministic linter checks each outline against 16 structural rules; "
+   ]
+  ]
+ },
+ {
+  "id": "23607233",
+  "description": [
+   [
+    "<p><strong>About this file.</strong>",
+    "<p>This thesis presents QuADMESH+, a method for converting triangular meshes into quadrilateral meshes for shallow-water modeling.</p>\n<p><strong>About this file.</strong>"
+   ]
+  ]
+ },
+ {
+  "id": "25643925",
+  "description": [
+   [
+    "<code>sync-me</code> is a skill for agentic-AI that runs an interactive session to get the operator up to speed on the session. Mimicking the popular <code>grill-me</code> skill, <code>sync-me</code> identifies the likely branches of uncertainty surrounding the session's context, anticipates likely friction points, and checks the user's recall per branch until they are caught up on the session's happenings.</p><p>There are four modes: unstick (for teaching), catch-up (similar to the native <code>/recall</code>), walk (for walking the operator stepwise through a task that the agent lacks permission to do) and decide (for answering the decisions that the agent left for the operator).",
+    "<code>sync-me</code> is an agent skill that brings an operator up to date on work that an AI agent did autonomously. It presents the main points one at a time, and the operator expands or skips each one. Its four modes cover catching up, teaching a method, guiding a task that only a human can perform, and settling open decisions. It was developed as an alternative to reading long agent reports, and extends the <code>grill-me</code> skill by Matt Pocock."
+   ]
+  ]
+ },
+ {
+  "id": "24043781",
+  "description": [
+   [
+    "admesh3D is an experimental Python prototype for three-dimensional meshing in the ADMESH family. It fills a signed-distance-function domain with tetrahedra by the 3D DistMesh method, extrudes a 2D triangle mesh into sigma-layer prisms, reports element quality and writes ASCII VTU files for ParaView. ",
+    "admesh3D is an experimental Python prototype that extends the ADMESH family to three dimensions. It fills a domain defined by a signed distance function with tetrahedra by the DistMesh method, and extrudes two-dimensional triangular meshes into prism layers. It reports element quality and writes ASCII VTU files for ParaView. "
+   ],
+   [
+    "first tagged release of the prototype.",
+    "an MCP server that gives AI agents access to the package."
+   ]
+  ]
+ }
+]
