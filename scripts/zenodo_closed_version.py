@@ -108,8 +108,8 @@ def run(plan, mode, token):
         new = record["metadata"]
         changed = sorted(k for k in set(new) | set(before["metadata"]) if new.get(k) != before["metadata"].get(k))
         print("changed", changed)
-print("authors", len(new.get("creators", [])), "rights", [r.get("id") or r.get("title") for r in new.get("rights", [])], "title", new.get("title"))
-        if set(changed) - {"version", "publication_date", "description"}:
+        print("authors", len(new.get("creators", [])), "rights", [r.get("id") or r.get("title") for r in new.get("rights", [])], "title", new.get("title"))
+        if set(changed) - {"version", "publication_date", "description", "identifiers"}:
             raise ReleaseError("more changed than the version, the date and the text")
         if not closed(record, plan["embargo_until"]):
             raise ReleaseError("the files of the draft would not be closed")
