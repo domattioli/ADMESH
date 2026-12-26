@@ -4,7 +4,9 @@
 ``zenodo/edits/plan.json`` lists the records. Each entry has an ``id`` and either
 
 * ``description``: ``[[old, new], ...]``, pairs of exact text; every ``old`` must stand once in the description, or
-* ``embargo_until``: the new end date of an embargo that is still active.
+* ``embargo_until``: the new end date of an embargo that is still active, or
+* ``open`` (true: end the embargo now and open the files) with ``text``, a whole new description. ``{concept_doi}`` in it
+  becomes the DOI of all versions.
 
 ``private: true`` keeps the texts of a record out of the public log: they are printed encrypted for ``reader.pem``.
 
@@ -70,7 +72,15 @@ def changed(entry, draft):
         if entry["embargo_until"] <= embargo["until"]:
             raise Refused(f"the embargo already ends on {embargo['until']}")
         embargo["until"] = entry["embargo_until"]
-    text = new["metadata"].get("description", "")
+    if entry.get("open"):
+        new["access"]["files"] = "public"
+        new["access"]["embargo"] = {"active": False}
+    text = entry.get("text", new["metadata"].get("description", ""))
+    if "{concept_doi}" in text:
+        doi = draft.get("parent", {}).get("pids", {}).get("doi", {}).get("identifier")
+        if not doi:
+            raise Refused("the record names no DOI for all versions")
+        text = text.replace("{concept_doi}", doi)
     for old, to in entry.get("description", []):
         if text.count(old) != 1:
             raise Refused(f"a text to replace stands {text.count(old)} times, not once")
@@ -111,10 +121,15 @@ def edit(entry, mode, token):
         saved = need("GET", f"{url}/draft", token)
         if saved.get("errors"):
             raise Refused("Zenodo reports errors in the draft")
-        expected = [name for name, key in (("access.embargo", "embargo_until"), ("metadata.description", "description")) if key in entry]
+        expected = [name for name, keys in (("access.embargo", ("embargo_until", "open")), ("access.files", ("open",)), ("access.status", ("open",)), ("metadata.description", ("description", "text"))) if any(k in entry for k in keys)]
         found = differences(draft, saved)
         print(f"record {entry['id']}: changed fields {found}")
-        if found != expected or differences(want, saved):
+        off = [name for name in differences(want, saved) if not (entry.get("open") and name in ("access.embargo", "access.status"))]
+        if off:
+            print(f"record {entry['id']}: saved otherwise than sent: {off}")
+        if entry.get("open") and (saved["access"].get("files") != "public" or saved["access"].get("embargo", {}).get("active")):
+            raise Refused("the files are not open in the draft")
+        if found != expected or off:
             raise Refused(f"expected only {expected}")
         if mode == "publish":
             need("POST", f"{url}/draft/actions/publish", token)
@@ -125,7 +140,7 @@ def edit(entry, mode, token):
     if done:
         now = need("GET", url, token)
         print(f"record {entry['id']}: published. access {json.dumps(now.get('access'), sort_keys=True)}; changed since before: {differences(live, now)}")
-        if "description" in entry:
+        if "description" in entry or "text" in entry:
             show(entry, "description", now["metadata"].get("description", ""))
 
 

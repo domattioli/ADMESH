@@ -1,42 +1,7 @@
 [
  {
-  "id": "25312835",
-  "description": [
-   [
-    "structured-gist is an agent skill that renders explanations and recaps from AI agents as nested outlines instead of paragraphs. Each level has a fixed role: concept (<code>-</code>), attribute (<code>▸</code>), enumerator (<code>I.</code>/<code>A.</code>/<code>i.</code>/<code>a.</code>) or explanation (<code>↪</code>). It was developed because agent output is often verbose and obscures the decisions required of the reader. A deterministic linter checks each outline against 16 structural rules; ",
-    "structured-gist is an agent skill that renders explanations and process recaps from agentic-AI tools as nested lecture-note outlines instead of paragraphs. Every node takes one of four fixed roles, marked by glyph and depth: concept (<code>-</code>), attribute (<code>▸</code>), enumerator (<code>I.</code>/<code>A.</code>/<code>i.</code>/<code>a.</code>) and explanation (<code>↪</code>), so prose stays confined to explanation leaves. A deterministic linter checks each outline against 16 structural rules; "
-   ]
-  ]
- },
- {
-  "id": "24043781",
-  "description": [
-   [
-    "Roadmap at 0.1.1",
-    "Roadmap at 0.1.0"
-   ],
-   [
-    "<h3>This release (0.1.1)</h3><h4>Changed</h4><ul><li>The DOI for all versions is in the citation files and the README. The code is the same as in 0.1.0.</li></ul><h4>Added in 0.1.0</h4>",
-    "<h3>This release (0.1.0)</h3><h4>Added</h4>"
-   ],
-   [
-    "an MCP server that gives AI agents access to the package.",
-    "first tagged release of the prototype."
-   ],
-   [
-    "admesh3D is an experimental Python prototype that extends the ADMESH family to three dimensions. It fills a domain defined by a signed distance function with tetrahedra by the DistMesh method, and extrudes two-dimensional triangular meshes into prism layers. It reports element quality and writes ASCII VTU files for ParaView. ",
-    "admesh3D is an experimental Python prototype for three-dimensional meshing in the ADMESH family. It fills a signed-distance-function domain with tetrahedra by the 3D DistMesh method, extrudes a 2D triangle mesh into sigma-layer prisms, reports element quality and writes ASCII VTU files for ParaView. "
-   ]
-  ]
- },
- {
-  "id": "20519657",
-  "description": [
-   [
-    "<p>Valence is a registry of unstructured meshes for coastal and ocean models. Meshes in this field are often exchanged by email, without a record of their origin, modification history or validation status. Valence documents what is known about each mesh and accepts community contributions. Mesh files are available by invitation. An MCP server for AI agents is in development.</p>",
-    "<p>Secret</p>"
-   ]
-  ],
-  "private": true
+  "id": "25646460",
+  "open": true,
+  "text": "<p>Valence is a registry of unstructured meshes for coastal and ocean models. Meshes in this field are often exchanged by email, without a record of their origin, modification history or validation status. Valence documents what is known about each mesh and accepts community contributions. The Python package includes an MCP server for AI agents.</p>\n<p>The registry describes 15 domains and 46 meshes, each with its size, license and source. A domain is a place with a fixed name and boundary, such as Lake Erie. A mesh is one version of that domain, with its own resolution and author. The mesh files are available by invitation: <a href=\"https://valence-one.vercel.app/contact\">valence-one.vercel.app/contact</a>.</p>\n<p><strong>Install</strong></p>\n<pre><code>pip install valence-domains\nvalence-domains meshes --point=-75,38   # meshes that cover a point\nvalence-domains gate my_mesh.14         # check a mesh of your own</code></pre>\n<p>The package also inspects, compares, clips and signs meshes, and packs a mesh with its checks for a reviewer. The <code>mcp</code> extra adds the server for AI agents, <code>valence-domains-mcp</code>.</p>\n<p><strong>This release</strong></p>\n<p>Version 0.10.0 fixes a security flaw in review bundles: in version 0.4.3, <code>bundle verify</code> could report a changed bundle as verified. It needs Python 3.11 or newer and contains breaking changes, which the changelog in the source archive lists.</p>\n<p><strong>License</strong></p>\n<p>This version is under the PolyForm Noncommercial License 1.0.0, with a term that excludes AI training. The next version, 0.11.0, is planned as open source: the package under Apache-2.0, the registry records and documentation under CC BY 4.0. Each mesh keeps the license of its author.</p>\n<p><strong>Contribute</strong></p>\n<p>Do you have a mesh that others could use, or do you know where one came from? Please write through the <a href=\"https://valence-one.vercel.app/contact\">contact page</a>. New meshes, corrections and sources are all welcome.</p>\n<p><strong>Roadmap</strong></p>\n<p>Planned next: a fixed identifier for the content of each mesh, and a graph that shows which domain was derived from which.</p>\n<p><strong>Cite as</strong></p>\n<p>Mattioli, D., &amp; Estep, T. (2026). Valence: a registry of unstructured meshes for coastal and ocean models. Zenodo. <a href=\"https://doi.org/{concept_doi}\">https://doi.org/{concept_doi}</a></p>"
  }
 ]
