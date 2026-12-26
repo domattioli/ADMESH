@@ -12,13 +12,37 @@ import json
 import os
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from zenodo_release import HOST, OLD_IDENTITY, ReleaseError, call, fill_draft
+import zenodo_release
+from zenodo_release import HOST, OLD_IDENTITY, ReleaseError, fill_draft
 
 PLAN = Path(__file__).resolve().parent.parent / "zenodo" / "edits" / "version.json"
+
+
+def call(method, url, token, body=None, raw=None, send=zenodo_release.call):
+    """``zenodo_release.call``, tried again when the server has a fault. Making a draft and publishing are sent once."""
+    tries = 1 if "/actions/" in url else 5
+    for left in range(tries - 1, -1, -1):
+        try:
+            return send(method, url, token, body, raw)
+        except ReleaseError as error:
+            if not left or not any(f"-> {code}:" in str(error) for code in (500, 502, 503, 504)):
+                raise
+            print(f"{method} {url} failed in the server, tried again")
+            time.sleep(10)
+
+
+def drop_leftover(draft, record, token):
+    """Delete an unpublished draft that an earlier run of this script left behind."""
+    found = call("GET", f"{HOST}/records/{draft}/draft", token)
+    if found.get("is_published") or found.get("parent", {}).get("id") != record.get("parent", {}).get("id"):
+        raise ReleaseError(f"{draft} is not an unpublished draft of this record")
+    call("DELETE", f"{HOST}/records/{draft}/draft", token)
+    print(f"leftover draft {draft} deleted")
 
 
 def closed(record, until):
@@ -38,6 +62,8 @@ def run(plan, mode, token):
         raise ReleaseError("the record is not under the expected embargo")
     if before.get("versions", {}).get("is_latest") is False:
         raise ReleaseError("the record is not the newest version")
+    if plan.get("leftover_draft"):
+        drop_leftover(plan["leftover_draft"], before, token)
     answer = call("POST", f"{HOST}/deposit/depositions/{plan['record']}/actions/newversion", token)
     draft = answer["links"]["latest_draft"].rstrip("/").rsplit("/", 1)[1]
     if draft == str(plan["record"]):
@@ -57,6 +83,7 @@ def run(plan, mode, token):
                 if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                     raise ReleaseError(f"{path.name} has another sha256")
                 files.append(path)
+            zenodo_release.call = call  # the uploads are tried again too
             fill_draft(draft, files, None, metadata, token)
         record = call("GET", f"{HOST}/records/{draft}/draft", token)
         print("access", json.dumps(record.get("access"), sort_keys=True))
@@ -72,10 +99,11 @@ def run(plan, mode, token):
             print(f"published: https://zenodo.org/records/{draft}, closed: {closed(live, plan['embargo_until'])}")
     finally:
         if not published:
-            if call("GET", url, token).get("submitted"):
+            print("not published:", repr(sys.exc_info()[1])[:500])
+            if call("GET", f"{HOST}/records/{draft}/draft", token).get("is_published"):
                 print(f"record {draft} is published; it was not deleted")
             else:
-                call("DELETE", url, token)
+                call("DELETE", f"{HOST}/records/{draft}/draft", token)
                 print(f"draft {draft} deleted; nothing was published")
 
 
