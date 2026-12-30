@@ -181,7 +181,7 @@ def _insert(xy: np.ndarray, x: np.ndarray) -> np.ndarray:
     if (xy == x).all(axis=1).any():
         return xy
     a, d = xy[:-1], np.diff(xy, axis=0)
-    u = np.clip(((x - a) * d).sum(axis=1) / (d * d).sum(axis=1), 0.0, 1.0)
+    u = np.clip(((x - a) * d).sum(axis=1) / np.maximum((d * d).sum(axis=1), 1e-300), 0.0, 1.0)
     k = int(np.argmin(np.hypot(*(a + u[:, None] * d - x).T)))
     return np.insert(xy, k + 1, x, axis=0)
 
@@ -192,7 +192,7 @@ def _nearest(target: np.ndarray, x: np.ndarray, reach: float) -> np.ndarray | No
     if d.min() <= reach:
         return target[int(np.argmin(d))]
     a, v = target[:-1], np.diff(target, axis=0)
-    u = np.clip(((x - a) * v).sum(axis=1) / (v * v).sum(axis=1), 0.0, 1.0)
+    u = np.clip(((x - a) * v).sum(axis=1) / np.maximum((v * v).sum(axis=1), 1e-300), 0.0, 1.0)
     foot = a + u[:, None] * v
     d = np.hypot(*(foot - x).T)
     return foot[int(np.argmin(d))] if d.min() <= reach else None
