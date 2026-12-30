@@ -1731,7 +1731,9 @@ def triangulate(
     Returns
     -------
     Mesh
-        Triangulated mesh with quality metrics and boundaries.
+        Triangulated mesh with quality metrics and boundaries. If the domain has
+        ``constraints``, every segment of those lines is an edge of the mesh and
+        ``Mesh.constraints`` lists their nodes.
 
     Raises
     ------
@@ -2217,7 +2219,7 @@ def triangulate(
 
             from admesh._lines import place_lines
 
-            _line_p, _chains = place_lines(domain.constraints, _rings, fh, h0)
+            _line_p, _chains = place_lines(domain.constraints, _rings, fh, h0, origin=_origin)
             if len(_line_p):
                 _tol = 1e-9 * _bbox_diag(domain.bbox)
                 # Line ends on the shore are ring nodes like the vertices, the others are fixed points.

@@ -25,3 +25,5 @@ assert (mesh.nodes == (1.0, 0.5)).all(axis=1).any()
 - `pfix` holds coordinates only. If `Domain.bathymetry` is set, a fixed point gets its depth from there, like every node.
 
 With `boundary="fixed"`, the default, all vertices of the outline and of the islands are fixed points as well.
+
+For lines that must become edges of the mesh, see [Lines inside the mesh](lines-inside-the-mesh.md).

@@ -101,6 +101,27 @@ def test_the_part_outside_the_domain_is_cut_off():
     assert len(mesh.constraints) == 2  # the island splits it
 
 
+def test_edges_do_not_cut_across_a_neighboring_bend():
+    a = np.linspace(-np.pi / 2, np.pi / 2, 60)
+    outer = np.c_[4 + 1.0 * np.cos(a), 3 + 1.0 * np.sin(a)]
+    spike = np.array([(2.0, 3.0), (4.93, 3.0)])  # ends just inside the bend
+    mesh = _mesh([outer, spike], h_max=1.3, quality_gate=None)
+    _check(mesh)
+
+
+def test_lines_that_almost_touch_give_a_warning():
+    pair = [np.array([(1, 3), (9, 3)]), np.array([(1, 4), (4, 3.02), (6, 3.02), (9, 4)])]
+    with pytest.warns(UserWarning, match="much closer to each other"):
+        mesh = _mesh(pair, quality_gate=None)
+    _check(mesh)
+
+
+def test_lines_on_top_of_each_other_become_one():
+    mesh = _mesh([np.array([(1, 3), (9, 3)]), np.array([(9, 3.02), (1, 3.02)])])
+    _check(mesh)
+    assert len(mesh.constraints) == 1
+
+
 def test_a_closed_line():
     a = np.linspace(0, 2 * np.pi, 200)
     ring = np.c_[5 + 1.5 * np.cos(a), 3 + 1.5 * np.sin(a)]
@@ -144,11 +165,11 @@ def test_line_size_grows_at_the_given_rate():
 
 
 @pytest.mark.parametrize("kw", [
-    dict(balance_valence=True),
-    dict(channel_refine=True, h_min=0.15),
-    dict(size_field=lambda p: 0.25 + 0.05 * p[:, 0]),
-    dict(gradation=0.1, h_min=0.15),
-    dict(background="octree", h_min=0.2),
+    {"balance_valence": True},
+    {"channel_refine": True, "h_min": 0.15},
+    {"size_field": lambda p: 0.25 + 0.05 * p[:, 0]},
+    {"gradation": 0.1, "h_min": 0.15},
+    {"background": "octree", "h_min": 0.2},
 ])
 def test_other_options_keep_the_lines(kw):
     _check(_mesh([RIVER], rings=(BOX, ISLAND), quality_gate=(0.2, 0.6), **kw), area=59.2)

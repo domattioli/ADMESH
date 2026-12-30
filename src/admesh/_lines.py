@@ -93,7 +93,8 @@ def _smooth(xy: np.ndarray, h: float) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _is_one_of(xy: np.ndarray, points: np.ndarray) -> np.ndarray:
-    return (xy[:, None] == points[None]).all(axis=2).any(axis=1)
+    """Whether each point of ``xy`` equals one of ``points``."""
+    return np.isin(xy @ np.array([1.0, 1j]), points @ np.array([1.0, 1j]))
 
 
 def _curve_sizes(xy: np.ndarray, h_min: float, h_max: float) -> tuple[np.ndarray, np.ndarray]:
@@ -202,17 +203,22 @@ def _join_ends(lines: list[np.ndarray], rings: list[np.ndarray], size: Callable)
 
     A gap below half an element would only leave room for bad triangles.
     """
+    import shapely
+
     lines = list(lines)
+    # Lines only grow by less than half an element at their ends, so the search
+    # for candidates may use the lines as they came, with twice the reach.
+    tree = shapely.STRtree([shapely.linestrings(xy) for xy in (*rings, *lines)])
     for i in range(len(lines)):
         for end in (0, -1):
             x = lines[i][end]
             reach = 0.5 * float(size(x[None, :])[0])
             best, where = None, None
-            for j, target in enumerate([*rings, *lines]):
-                k = j - len(rings)
+            for j in np.sort(tree.query(shapely.points(x), predicate="dwithin", distance=2.0 * reach)):
+                k = int(j) - len(rings)
                 if k == i:
                     continue
-                y = _nearest(target, x, reach)
+                y = _nearest(rings[j] if k < 0 else lines[k], x, reach)
                 if y is not None and (best is None or np.hypot(*(y - x)) < np.hypot(*(best - x))):
                     best, where = y, k
             if best is None:
@@ -231,7 +237,7 @@ def _join_ends(lines: list[np.ndarray], rings: list[np.ndarray], size: Callable)
 
 
 def _spread(xy: np.ndarray, size: Callable, closed: bool) -> np.ndarray:
-    """Points on the line, both ends included, spaced by ``size``."""
+    """Distances along the line, both ends included, for nodes spaced by ``size``."""
     along = _length(xy)
     total = along[-1]
     n = max(64, 4 * len(xy))
@@ -244,9 +250,38 @@ def _spread(xy: np.ndarray, size: Callable, closed: bool) -> np.ndarray:
     # The number of elements up to s; nodes go where it is a whole number.
     count = np.r_[0.0, np.cumsum(np.diff(s) * 0.5 * (1.0 / h[1:] + 1.0 / h[:-1]))]
     m = max(int(round(count[-1])), 3 if closed else 1)
-    out = _at(xy, np.interp(np.linspace(0.0, count[-1], m + 1), count, s))
-    out[0], out[-1] = xy[0], xy[-1]
+    out = np.interp(np.linspace(0.0, count[-1], m + 1), count, s)
+    out[0], out[-1] = 0.0, total
     return out
+
+
+def _uncross(pieces: list[tuple[np.ndarray, np.ndarray]], rings: list[np.ndarray]) -> list[np.ndarray]:
+    """Nodes of the pieces, with more of them where mesh edges would cross.
+
+    ``pieces`` holds lines and the distances of the nodes along them. The lines
+    do not cross, but the straight edges between their nodes cut the bends and
+    can cross another line or the shore. Halving those edges ends it.
+    """
+    import shapely
+
+    shore = [np.stack([r[:-1], r[1:]], axis=1) for r in rings]
+    at = [s for _, s in pieces]
+    for _ in range(12):
+        nodes = [_at(xy, s) for (xy, _), s in zip(pieces, at)]
+        for (xy, _), p in zip(pieces, nodes):
+            p[0], p[-1] = xy[0], xy[-1]
+        edges = shapely.linestrings(np.vstack([*(np.stack([p[:-1], p[1:]], axis=1) for p in nodes), *shore]))
+        i, j = shapely.STRtree(edges).query(edges, predicate="crosses")
+        n_edges = np.array([len(p) - 1 for p in nodes])
+        cut = np.zeros(len(edges), dtype=bool)
+        cut[i[(i < n_edges.sum()) | (j < n_edges.sum())]] = True
+        cut = cut[: n_edges.sum()]
+        if not cut.any():
+            break
+        for k, part in enumerate(np.split(cut, np.cumsum(n_edges)[:-1])):
+            half = 0.5 * (at[k][1:] + at[k][:-1])
+            at[k] = np.sort(np.r_[at[k], half[part]])
+    return nodes
 
 
 def place_lines(
@@ -255,6 +290,7 @@ def place_lines(
     fh: Callable | None,
     h0: float,
     where: str = "triangulate",
+    origin: np.ndarray | None = None,
 ) -> tuple[np.ndarray, list[np.ndarray]]:
     """Put nodes on the lines.
 
@@ -263,7 +299,8 @@ def place_lines(
     between, the spacing follows ``fh``.
 
     Returns the nodes ``(K, 2)`` and, for each piece between two ends or
-    junctions, the indices of its nodes in order.
+    junctions, the indices of its nodes in order. Warnings add ``origin`` to
+    the coordinates they name.
     """
     import shapely
 
@@ -308,21 +345,34 @@ def place_lines(
         xy = shapely.get_coordinates(part)
         stop = _is_one_of(xy[1:-1], np.vstack([ends, corners]))
         cuts = np.r_[0, 1 + np.flatnonzero(stop), len(xy) - 1]
-        chain = [_spread(xy[a : b + 1], size, bool(np.array_equal(xy[a], xy[b])))
-                 for a, b in zip(cuts[:-1], cuts[1:])]
-        # Pieces between corners belong to one line: only ends cut it.
-        whole = [chain[0]]
-        for k, c in enumerate(chain[1:], start=1):
-            if (xy[cuts[k]] == ends).all(axis=1).any():
-                pieces.append(np.vstack(whole))
-                whole = [c]
-            else:
-                whole.append(c[1:])
-        pieces.append(np.vstack(whole))
+        along = _length(xy)
+        is_end = _is_one_of(xy, ends)
+        begin, at = 0, []
+        for a, b in zip(cuts[:-1], cuts[1:]):
+            s = along[a] - along[begin] + _spread(xy[a : b + 1], size, bool(np.array_equal(xy[a], xy[b])))
+            at.append(s[1:] if at else s)
+            if is_end[b] or b == cuts[-1]:  # corners do not split a line, ends do
+                pieces.append((xy[begin : b + 1], np.concatenate(at)))
+                begin, at = b, []
+    pieces = _uncross(pieces, closed)
 
     points, index = np.unique(np.vstack(pieces), axis=0, return_inverse=True)
     stops = np.cumsum([len(p) for p in pieces])[:-1]
-    return points, [np.asarray(c) for c in np.split(index.ravel(), stops)]
+    chains = [np.asarray(c) for c in np.split(index.ravel(), stops)]
+
+    ends_of = chain_segments(chains)
+    edges = shapely.linestrings(points[ends_of])
+    i, j = shapely.STRtree(edges).query(shapely.points(points), predicate="dwithin", distance=0.1 * size(points))
+    other = (ends_of[j] != i[:, None]).all(axis=1)
+    if other.any():
+        x, y = points[i[other][0]] + (0.0 if origin is None else origin)
+        warnings.warn(
+            f"{where}: lines of Domain.constraints come much closer to each other than the element "
+            f"size ({len(np.unique(i[other]))} nodes, one near x={x:.6g}, y={y:.6g}); the triangles "
+            "between them have a bad shape. Merge or drop such lines, or use smaller elements there.",
+            UserWarning, stacklevel=3,
+        )
+    return points, chains
 
 
 def chain_segments(chains: Sequence[np.ndarray]) -> np.ndarray:
