@@ -1,4 +1,8 @@
-"""The accelerated distmesh loop (#216) must return the port's mesh bit for bit."""
+"""The accelerated distmesh loop (#216) must return the port's mesh bit for bit.
+
+From 2,000 points on this holds with ``ADMESH_DELAUNAY=scipy`` only; the own
+triangulation has its tests in ``test_accel_delaunay.py``.
+"""
 
 from __future__ import annotations
 
@@ -199,19 +203,21 @@ def test_default_runs_the_loop_and_a_replaced_port_wins(monkeypatch):
 @pytest.mark.filterwarnings("ignore::UserWarning")
 @pytest.mark.parametrize("boundary", ["fixed", "free"])
 def test_same_mesh_as_port_wnat(boundary, force_step, monkeypatch):
+    monkeypatch.setenv("ADMESH_DELAUNAY", "scipy")
     dom = load_domain_from_fort14(str(WNAT))
     _assert_same(*_both(monkeypatch, dom, h_max=0.5, boundary=boundary))
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("pinned", [True, False])
-def test_same_mesh_as_port_enpac(pinned, force_step):
+def test_same_mesh_as_port_enpac(pinned, force_step, monkeypatch):
     """Solver level: the 1-D boundary pass before it needs about 9 GB on this outline."""
     from admesh.loaders import load_domain_from_json
 
     dom = load_domain_from_json(str(ENPAC))
     pfix = np.vstack([dom.pts, *(dom.holes or ())]) if pinned else None
     args = (dom.sdf, lambda p: np.full(len(p), 1.0), 1.0, dom.bbox, pfix)
+    monkeypatch.setenv("ADMESH_DELAUNAY", "scipy")
     kw = {"niter": 60}  # enough for several retriangulations
     _assert_same(port.distmesh2d(*args, **kw), accel.distmesh2d(*args, **kw))
 
