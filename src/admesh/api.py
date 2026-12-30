@@ -217,6 +217,10 @@ class Mesh:
     bathymetry: np.ndarray | None = None
     quality: np.ndarray | None = None
     title: str = ""
+    #: Node ids along each line of ``Domain.constraints``, one array for each
+    #: piece between two ends or junctions. Only :func:`triangulate` sets it;
+    #: a mesh made from this one, or read from a file, has none.
+    constraints: tuple[np.ndarray, ...] = field(default=(), compare=False)
 
     @property
     def n_nodes(self) -> int:
@@ -416,6 +420,10 @@ class Domain:
         Optional tuple of ``(M, 2)`` inner (island) boundary rings. Used by
         ``triangulate(boundary="fixed")`` to relax and pin each hole ring
         like the outer ring ``pts``.
+    constraints
+        Optional tuple of ``(N, 2)`` lines inside the domain, such as channels
+        or levees, that must become edges of the mesh. Needs
+        ``triangulate(boundary="fixed")`` and an outline.
     """
 
     sdf: Callable[[np.ndarray], np.ndarray]
@@ -425,6 +433,7 @@ class Domain:
     bc_segments: tuple[BoundarySegment, ...] = ()
     bathymetry: Callable[[np.ndarray], np.ndarray] | None = field(default=None, compare=False)
     holes: tuple[np.ndarray, ...] = field(default=(), compare=False)
+    constraints: tuple[np.ndarray, ...] = field(default=(), compare=False)
 
     @classmethod
     def from_polygon(
@@ -432,6 +441,7 @@ class Domain:
         rings: "np.ndarray | Sequence[np.ndarray]",
         *,
         pfix: np.ndarray | None = None,
+        constraints: "Sequence[np.ndarray] | None" = None,
         bbox: tuple[float, float, float, float] | None = None,
     ) -> "Domain":
         """Build a domain from polygon coordinates.
@@ -444,6 +454,9 @@ class Domain:
             repeat its first point at the end.
         pfix : array_like or None
             Points ``(K, 2)`` that must become nodes of the mesh.
+        constraints : sequence of array_like or None
+            Lines ``(N, 2)`` inside the domain that must become edges of the
+            mesh. See :func:`triangulate`.
         bbox : tuple or None
             ``(xmin, ymin, xmax, ymax)``. By default the extent of all rings.
 
@@ -489,7 +502,14 @@ class Domain:
             raise ValueError("Domain.from_polygon: rings is empty")
         if pfix is not None:
             pfix = _check_points("Domain.from_polygon", "pfix", pfix) if np.size(pfix) else None
-        return _domain_from_polygon(checked, pfix=pfix, bbox=bbox)
+        domain = _domain_from_polygon(checked, pfix=pfix, bbox=bbox)
+        if constraints is not None and len(constraints):
+            from admesh._lines import check_constraints
+
+            domain = dataclasses.replace(
+                domain, constraints=check_constraints("Domain.from_polygon", constraints)
+            )
+        return domain
 
     @classmethod
     def from_mesh(cls, mesh: "Mesh") -> "Domain":
@@ -1235,6 +1255,8 @@ def _fixed_boundary_postpass(
     h_area: float | None = None,
     rings: "list[np.ndarray] | None" = None,
     keep_points: np.ndarray | None = None,
+    line_nodes: np.ndarray | None = None,
+    line_chains: "list[np.ndarray] | tuple" = (),
 ) -> tuple[np.ndarray, np.ndarray]:
     """API-layer cleanup for ``boundary="fixed"`` (not a MATLAB port).
 
@@ -1245,7 +1267,9 @@ def _fixed_boundary_postpass(
     triangles are kept by a centroid test instead.
     Ring nodes are never moved or removed here, and the solver round-off on
     them is undone. ``keep_points`` are further fixed points (``Domain.pfix``)
-    that must survive; those outside the domain are ignored.
+    that must survive; those outside the domain are ignored. ``line_nodes`` and
+    ``line_chains`` come from ``place_lines``: free nodes close to a line are
+    removed too, and its segments become edges.
     """
     from scipy.spatial import Delaunay, cKDTree
 
@@ -1261,6 +1285,8 @@ def _fixed_boundary_postpass(
     if keep_points is not None and len(keep_points):
         inside = np.asarray(sdf(keep_points), dtype=np.float64).reshape(-1) <= ptol
         pinned = np.vstack([ring_nodes, keep_points[inside]])
+    if len(line_chains):
+        pinned = np.vstack([pinned, line_nodes])
     miss = cKDTree(nodes).query(pinned)[0] > ptol
     if miss.any():
         nodes = np.vstack([nodes, pinned[miss]])
@@ -1274,6 +1300,10 @@ def _fixed_boundary_postpass(
     # Only ring nodes may lie on the boundary: drop every free node close to it.
     near_bnd = np.abs(np.asarray(sdf(nodes), dtype=np.float64)) < 0.5 * h_loc
     drop = ~is_ring & near_bnd
+    if len(line_chains):
+        from admesh._lines import near_lines
+
+        drop |= ~is_ring & (near_lines(nodes, line_nodes, line_chains) < 0.5 * h_loc)
     p = nodes[~drop]
     t_all = Delaunay(p).simplices.astype(np.int64)
     q = p[t_all]
@@ -1288,7 +1318,13 @@ def _fixed_boundary_postpass(
 
         try:
             segs = ring_segments(p, rings)
-            t_c = constrained_triangles(p, t_all, segs)
+            forced = segs
+            if len(line_chains):
+                from admesh._lines import chain_segments
+
+                ids = cKDTree(p).query(line_nodes)[1]
+                forced = np.vstack([segs, chain_segments([ids[c] for c in line_chains])])
+            t_c = constrained_triangles(p, t_all, forced)
             t = np.sort(inside_triangles(p, t_c, segs, sdf, min_height=ptol), axis=1).astype(np.int64)
         except ValueError:
             t = None  # fall back to the centroid test below
@@ -1447,9 +1483,10 @@ def _translate_domain(domain: Domain, origin: np.ndarray, exact: bool = False) -
         v = getattr(domain, name, None)
         if v is not None and np.size(v):
             new[name] = np.asarray(v, dtype=np.float64) - origin
-    holes = getattr(domain, "holes", None)
-    if holes:
-        new["holes"] = tuple(np.asarray(r, dtype=np.float64) - origin for r in holes)
+    for name in ("holes", "constraints"):
+        lines = getattr(domain, name, None)
+        if lines:
+            new[name] = tuple(np.asarray(r, dtype=np.float64) - origin for r in lines)
     return dataclasses.replace(domain, **new)  # type: ignore[arg-type]
 
 
@@ -1988,7 +2025,24 @@ def triangulate(
         )
         fh = limit_gradient(_h, tuple(port_domain.bbox), g=_g)
 
-    if _user_sized or (_cr and not _cr_defer):
+    # Lines inside the mesh (#186). With an h_min, bends of the lines refine the mesh.
+    _lines: tuple[np.ndarray, ...] = ()
+    if getattr(domain, "constraints", None):
+        from admesh._lines import check_constraints, line_size, smaller_of
+
+        _lines = check_constraints("triangulate", domain.constraints)
+        if boundary != "fixed" or (
+            getattr(domain, "pts", None) is None and getattr(domain, "boundary_polygon", None) is None
+        ):
+            raise ValueError(
+                "triangulate: Domain.constraints needs boundary='fixed' and a domain with an "
+                "outline, for example from Domain.from_polygon"
+            )
+    _line_fh = line_size(_lines, h_min, _h_top, _g) if _lines and h_min is not None and h_min < _h_top else None
+    if _line_fh is not None:
+        fh = smaller_of(fh, _line_fh, _h_top)
+
+    if _user_sized or _line_fh is not None or (_cr and not _cr_defer):
         # The solver seeds a lattice of spacing ``h0`` and thins it by the size
         # field, so ``h0`` must not exceed the smallest size, or the mesh comes
         # out coarser than asked for everywhere.
@@ -2001,6 +2055,8 @@ def triangulate(
             )
             if r is not None and np.size(r)
         ]
+        if _line_fh is not None:  # there and back, because these are closed rings
+            _known += [np.vstack([r, r[-2:0:-1]]) for r in _lines]
         _asked, _used = _smallest_size(
             fh, _sdf_of(domain), port_domain.bbox, _known,
             len(pfix) + sum(len(r) for r in _known), h0, h_min,
@@ -2022,6 +2078,8 @@ def triangulate(
                 _origin = _local_origin(port_domain.bbox, h0)
                 if _origin is not None:
                     fh = _translated(fh, _origin)
+                    if _line_fh is not None:
+                        _line_fh = _translated(_line_fh, _origin)
                     _free = _solves_free(domain, boundary)
                     domain = _translate_domain(domain, _origin, exact=_free)
                     port_domain = _translate_domain(port_domain, _origin, exact=_free)  # type: ignore[assignment]
@@ -2059,6 +2117,8 @@ def triangulate(
     domain_pts = _pts if _pts is not None else getattr(domain, "boundary_polygon", None)
     _sdf = getattr(domain, "sdf", None) or getattr(domain, "fd", None)
     ring_nodes = None  # set in boundary="fixed" mode
+    _line_p: np.ndarray = np.empty((0, 2))  # nodes on the lines inside the mesh
+    _chains: list[np.ndarray] = []
     if boundary == "fixed" and domain_pts is None:
         warnings.warn(
             "triangulate(boundary='fixed'): domain has no boundary ring "
@@ -2147,8 +2207,26 @@ def triangulate(
             from admesh.channel_field import build_channel_field
 
             fh = build_channel_field(_rings, _hmin_c, _hmax_c, g=_g)
-            h0 = fh.h_floor
+            h0 = min(h0, fh.h_floor) if _line_fh is not None else fh.h_floor
+            if _line_fh is not None:
+                fh = smaller_of(fh, _line_fh, _h_top)
         _verts = np.vstack(_rings)
+        if _lines:
+            from scipy.spatial import cKDTree
+
+            from admesh._lines import place_lines
+
+            _line_p, _chains = place_lines(domain.constraints, _rings, fh, h0)
+            if len(_line_p):
+                _tol = 1e-9 * _bbox_diag(domain.bbox)
+                # Line ends on the shore are ring nodes like the vertices, the others are fixed points.
+                _shore = np.abs(np.asarray(_sdf(_line_p), dtype=np.float64)) <= _tol
+                _shore &= cKDTree(_verts).query(_line_p)[0] > _tol
+                _known_p = np.vstack([pfix, _verts]) if pfix.size else _verts
+                _inner = cKDTree(_known_p).query(_line_p)[0] > _tol
+                _verts = np.vstack([_verts, _line_p[_shore]])
+                if (_inner & ~_shore).any():
+                    pfix = np.vstack([pfix, _line_p[_inner & ~_shore]])
         _keep = pfix  # the caller's fixed points; ``pfix`` gains the ring nodes below
         # fixed mode keeps every input vertex: pin them all in the 1D relax
         # so it only fills the gaps between them.
@@ -2202,7 +2280,7 @@ def triangulate(
     if ring_nodes is not None:
         nodes, elements = _fixed_boundary_postpass(
             nodes, elements, ring_nodes, _sdf, fh, h0, _h_area, rings=_rings,
-            keep_points=_keep,
+            keep_points=_keep, line_nodes=_line_p, line_chains=_chains,
         )
         if _crossing is not None:
             # Not an error: the mesh-derived outline of tests/fixtures/fort14/
@@ -2235,6 +2313,28 @@ def triangulate(
             Mesh(nodes=nodes, elements=elements), BalanceConfig(relax=True, fixed_nodes=_kept)
         ).mesh
         nodes, elements = _balanced.nodes, _balanced.elements
+
+    if _chains:
+        from scipy.spatial import cKDTree
+
+        from admesh._lines import chain_segments, force_lines, missing_segments
+
+        _off, _ids = cKDTree(nodes).query(_line_p)
+        _chains = [_ids[c].astype(np.int64) for c in _chains]
+        try:  # balancing can flip an edge of a line; a line can also need this when the shore is bad
+            elements = force_lines(nodes, elements, _chains)
+        except ValueError:
+            pass
+        _gone = missing_segments(elements, chain_segments(_chains))
+        if len(_gone) or _off.max() > 1e-6 * h0:
+            _x, _y = (nodes[_gone[0]].mean(axis=0) if len(_gone) else _line_p[np.argmax(_off)]) + (
+                0.0 if _origin is None else _origin
+            )
+            raise ValueError(
+                "triangulate: a line of Domain.constraints cannot be made of mesh edges near "
+                f"x={_x:.6g}, y={_y:.6g}. The line probably touches the shore or another line "
+                "there. Use a smaller h_max, or an h_min to refine its bends."
+            )
 
     min_q, mean_q, q_per = mesh_quality(nodes, elements)
     if min_q < gate_min:
@@ -2303,4 +2403,5 @@ def triangulate(
         bathymetry=depth,
         quality=np.asarray(q_per, dtype=np.float64),
         title="",
+        constraints=tuple(_chains),
     )
