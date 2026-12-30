@@ -1,8 +1,10 @@
-# No technique from ADMESH+ v3 or GMesh clears the bar for immediate adoption
+# ADMESH+ v3 and GMesh: lines inside the mesh are the technique to adopt next
 
 Tracking issue: [#186](https://github.com/domattioli/ADMESH/issues/186). This note gives a per-technique verdict for two newer mesh generators: **adopt** (additive layer, new spec), **benchmark-only**, or **decline** (with reason). It changes no code.
 
-The strongest candidate is T4 (medial axis). It needs a full-text method read first. T1 and T2 are real new capability, but they are a multi-spec effort. Everything else is benchmark-only or declined.
+**Update, 2026-12-30.** The maintainer asked for a look at the public ADMESH+ source (`OSU-CHIL/ADMESH`, commit `1d1f0f7`). It answers most questions that this note had left open; see [What the source shows](#what-the-source-shows). The verdicts below include it. The two articles could not be read in that session, and neither could the GMesh one, so T6 and T7 are unchanged.
+
+The technique to adopt next is lines inside the mesh: edges along a channel, with nodes spaced by curvature (T2 and T3). ADMESH can already force edges into a triangulation, so this no longer waits for new machinery. T4 is available as an option. Channel extraction (T1) stays outside the package.
 
 ## Constitution Principle I binds every verdict
 
@@ -14,22 +16,18 @@ Every "adopt" verdict lands in the additive Pythonic layer (`api.py`, `size_fiel
 
 | # | Technique | Source | Verdict | Where it would land |
 |---|-----------|--------|---------|---------------------|
-| T1 | 1D constraint identification from DEM | ADMESH+ v3 | benchmark-only near-term; candidate-adopt long-term | new spec (constraint-edge model first) |
-| T2 | Grid-point distribution along constraints | ADMESH+ v3 | candidate-adopt, gated on T1 | additive 1D point-placement routine |
-| T3 | Constraint → 2D size-function integration | ADMESH+ v3 | benchmark-only | compare vs `min`-stacked `size_field.py` |
-| T4 | Revised medial-axis computation | ADMESH+ v3 | benchmark-only (needs full-text read) | additive alt medial-axis backend; locked FMM stays default |
+| T1 | 1D constraint identification from DEM or shoreline | ADMESH+ v3 | decline for the package; read lines that other tools extract | `Domain.constraints` input only |
+| T2 | Grid-point distribution along constraints | ADMESH+ v3 | adopt, with T3, under one spec | additive 1D point-placement routine |
+| T3 | Constraint → 2D size-function integration | ADMESH+ v3 | adopt as one more `min` term | `size_field.py` |
+| T4 | Revised medial-axis computation | ADMESH+ v3 | available as an option (`medial_method="vdt"`, #200) | `medial_vdt.py`; the 2012 method stays the default |
 | T5 | GUI (`ADMESH.mlapp`) | ADMESH+ v3 | decline (package); UI reference only | n/a, playground reference |
 | T6 | Voronoi connectivity-preserving cells | GMesh | decline as core; I/O-bridge at most | speculative I/O bridge only |
 | T7 | Variable local refinement controls | GMesh | benchmark-only | expressiveness comparison vs `h_*`/octree |
 
 ## Recommended next steps
 
-1. Read the ADMESH+ v3 medial-axis method section. The [OSU-CHIL/ADMESH](https://github.com/OSU-CHIL/ADMESH) MATLAB source also works. Benchmark a candidate additive backend against `medial_distance_FMM` on the WNAT and octree fixtures for runtime and robustness. Promote T4 to adopt or decline on the result.
-2. If T1/T2 are pursued, open a spec for the **internal-constraint edge data model** first. This is the representation `distmesh.py`/`api.py` would need to carry constraint edges. Do it before any DEM-extraction or point-distribution work.
-   - The pre-spec design is done: `docs/upstream/T1-T2-constraint-edge-data-model.md` scopes this.
-   - It chooses Option C: additive `Domain.constraints` plus a densify-to-`pfix` MVP.
-   - The locked `distmesh2d(pfix=)` seam is the only entry point.
-   - Exact edge recovery is deferred.
+1. Open one spec for lines inside the mesh: `Domain.constraints`, node placement along each line (T2), and a size term near it (T3). `docs/upstream/T1-T2-constraint-edge-data-model.md` has the data model.
+2. Force the edges from the start. That note deferred this step because no code for it existed. `constrained_triangles` in `src/admesh/_cdt.py` now does it for the boundary rings.
 3. Any PR that ports a Kang & Kubatko (2024) technique adds `Kang, Younghun` to `CITATION.cff` in the same commit (see [Author credit](#author-credit)).
 
 ## Sources
@@ -43,6 +41,23 @@ The original group's current MATLAB line is **ADMESH+ v3**, latest release v3.1 
 The second source is a different codebase: a watershed-hydrology mesher. It serves here as an element-paradigm and refinement-controls comparison, not as a port candidate:
 
 - **GMesh**: "GMesh: A Flexible Voronoi-Based Mesh Generator with Local Refinement for Watershed Hydrological Modeling." *Hydrology* 12(10), 255 (2025). [doi:10.3390/hydrology12100255](https://doi.org/10.3390/hydrology12100255). It is open-source Python, built inside the Watershed Modeling Framework (WMF) for the GHOST hydrological model.
+
+## What the source shows
+
+ADMESH+ is GPL-3.0 and ADMESH is not, so no code was copied. This section describes the method in our own words. Whoever implements one of these techniques should work from the article, not from the ADMESH+ code.
+
+**Finding the lines (T1).** There are two separate tools.
+
+- *Land.* The TopoToolbox library fills sinks in a GeoTIFF elevation model and computes flow direction and flow accumulation. Cells above a drainage area that the user chooses form the channels, and only the largest connected network is kept.
+- *Water.* This tool starts from shoreline polygons, not from elevation. It computes the medial axis on a grid, prunes it, and estimates the local width as the distance to the shore plus the distance to the axis. Water narrower than a width that the user chooses becomes a line; wider water stays an area. Narrow strips of land between water become barrier lines in the same way. The user sets the grid spacing, smallest area, channel width, pruning limits and shortest line.
+
+**Placing nodes on a line (T2).** The line gets a smoothing spline, which gives its curvature. The target spacing is `1 / (K * curvature)`, limited to `h_min` to `h_max`, with limited growth along the line. When a 2D size field exists, the spacing is read from it instead. Nodes then move along the line by the same force balance as in the 2D solver, with the line ends and shared points fixed. A cleanup step merges nodes closer than a fraction of `h_min`, removes very short edges, and drops lines that cross or almost touch the shore.
+
+**Size field (T3).** Near a line, within `2 * h_min`, the target size is the length of the nearest edges on that line. It joins the other terms by taking the smallest value. This settles the question that this note had left open: `min` is the operator that ADMESH+ uses too, so our `size_field.py` can express it. Lines also count as boundary in the distance function.
+
+**Edges in the mesh.** The lines are constraints of a constrained Delaunay triangulation in every solver round, and their nodes do not move. Late in the solve, free nodes too close to a line are removed.
+
+**Order of work.** The size field is computed once without node positions on the lines, the nodes are placed with it, and the size field is computed again with the line spacing.
 
 ## Author credit
 
@@ -67,75 +82,29 @@ The paper states four novelties:
 
 ### T1: 1D constraint identification from DEM + land/water delineation
 
-**Verdict: benchmark-only (near-term), candidate-adopt (long-term, new spec).**
+**Verdict: decline for the package. Accept the lines as input.**
 
-This capability is new relative to the 2012 port. It extracts channel networks and flood-control features from raster input. It feeds them to the mesher as *internal constraints*.
+Land channels come from TopoToolbox, a separate library, and open Python libraries do the same job. Users can extract the lines there and pass them in. The water tool depends on several settings that a person tunes on screen. It could become a separate project; it is not a mesh generator feature.
 
-This repository consumes a domain (boundary + optional SDF) and produces a triangulation. It has no DEM-to-channel-network extraction stage. It does not carry internal constraint edges through `triangulate()` at all.
-
-Adopting the full pipeline is XL effort. It needs:
-
-- raster/DEM handling (a new dependency surface);
-- a constraint-edge data model that `distmesh.py`/`api.py` do not have today.
-
-That is a multi-spec undertaking, not a port of one function.
-
-**Near-term action:**
-
-1. Treat the ADMESH+ v3 example meshes as comparison targets. They are the Middle Bosque River Watershed (~183,610 elements) and two Tidal Neches River Watershed variants. Meshes come through Valence, with attribution.
-2. Scope the internal-constraint data model as its own spec before any implementation.
-3. Start with the constraint-edge representation that everything downstream needs. Do not start with DEM extraction.
+The ADMESH+ example meshes stay useful as comparison targets. They are the Middle Bosque River Watershed (183,610 elements) and two Tidal Neches River Watershed variants. Meshes come through Valence, with attribution.
 
 ### T2: Grid-point distribution along constraints (curvature + minimum spacing)
 
-**Verdict: candidate-adopt (additive layer, gated on T1's constraint model).**
+**Verdict: adopt, together with T3, under its own spec.**
 
-This technique places 1D grid points along a constraint by local curvature and a user-prescribed minimum spacing. It is close in spirit to how our size field already treats curvature (`_stages/curvature.py` → `size_field.py`).
-
-The mechanism is additive and touches no locked module. It is a 1D point-placement routine along a polyline, parameterized by curvature and `h_min`.
-
-It needs T1's internal-constraint representation to place points *onto*. Implemented first, it would have nothing to consume it. Sequence it after the constraint-edge data model exists.
+ADMESH already spaces nodes on the boundary rings by a 1D force balance that follows the size field (`boundary_relax.py`). The same routine can work on an open line with fixed ends. The new parts are lines that share a point, and the cleanup of nodes that end up too close.
 
 ### T3: Internal-constraint integration into the 2D mesh size function
 
-**Verdict: benchmark-only, compare against our `min`-stacked composition first.**
+**Verdict: adopt as one more `min` term.**
 
-Our size field composes curvature, medial-axis, bathymetry and tide terms by `min`-stacking (`size_field.py`, `compose_size_field`). ADMESH+ v3 folds internal constraints into its 2D size function as an additional influence.
-
-Before adopting their scheme, verify on a shared fixture that it is compatible with `min`-stacking or strictly better. Do not assume it composes cleanly.
-
-The open question has two branches:
-
-- A constraint contributes as just another `min` term. This is cheap and already expressible.
-- A constraint needs a different blending operator. This is more work, and a measured quality/faithfulness difference must justify it.
-
-Resolve it with a benchmark, not by porting blind.
+Our size field takes the smallest of its curvature, medial-axis, bathymetry and tide terms (`size_field.py`, `compose_size_field`). ADMESH+ does the same with its line term. The spec should test the width of the zone around a line, because `2 * h_min` is a choice in the ADMESH+ code and not a derived value.
 
 ### T4: Revised medial-axis computation
 
-**Verdict: benchmark-only, strongest candidate, but needs a full-text method read before an adopt decision.**
+**Verdict: available as an option, not the default.**
 
-This is the most directly comparable item. Our medial axis is a distance-transform / fast-marching construction (`_stages/medial_axis.py`: `MedialAxisFunction`, `TriMedialAxisFunction`, `medial_distance_FMM`). It is a faithful port of the 2012 approach. It is also one of the more runtime-sensitive and robustness-sensitive stages on real coastal boundaries.
-
-Kang & Kubatko describe a *novel* method for the medial axis of a polygon. The abstract advertises it as a headline contribution, so it merits a rigorous comparison.
-
-Two cautions keep this at benchmark-only:
-
-1. **Faithfulness boundary.** `_stages/medial_axis.py` is locked, so a revised method cannot replace it. It would land as an *alternative* additive-layer medial-axis backend that `triangulate()` can opt into. The locked FMM path stays the default and the numerical reference.
-2. **The exact algorithm must be read from the full text first.** The open-access GMD article and the EGUsphere preprint were both unreachable (HTTP 403 via the agent proxy). The construction, the pruning criterion, the complexity, and the robustness claims are therefore unverified.
-   - The adopt/decline call needs a read of the method section (or the OSU-CHIL MATLAB source directly).
-   - Then benchmark the candidate against `medial_distance_FMM` on the WNAT and octree fixtures for runtime and robustness.
-   - Until that read happens, T4 stays benchmark-only.
-
-**Baseline landed (#200).** A runtime and robustness baseline of the current grid-based path is measured. See `docs/upstream/T4-medial-axis-benchmark.md` and `scripts/bench_medial_axis.py`.
-
-Key results:
-
-- Cost is O(1/δ²).
-- Accuracy on a *curved* medial axis is δ-bounded: ≈ 0.9 δ on the annulus, never converging below O(δ).
-- The thin channel held across all tested δ.
-
-The paper full-text read remains network-blocked, so the adopt/decline verdict is still deferred. The baseline pins *where* an exact grid-free method would have to win.
+`triangulate(..., medial_method="vdt")` uses the method of Kang & Kubatko (2024), written from the article (`src/admesh/medial_vdt.py`). The benchmark in `docs/upstream/T4-medial-axis-benchmark.md` and #200 compares it with the 2012 grid method and the octree method. The locked `_stages/medial_axis.py` is unchanged and stays the default.
 
 ### T5: GUI (`ADMESH.mlapp`, MATLAB App Designer)
 
