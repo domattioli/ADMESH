@@ -15,6 +15,9 @@ proposed to change** (Constitution Principle I).
 
 ---
 
+
+> **Update, 2026-12-30.** Exact edges (Option B) no longer need to wait. `constrained_triangles` in `src/admesh/_cdt.py` forces the boundary rings into the mesh since #223, and it accepts any list of edges. The first spec should use it for lines inside the mesh too. See [What the source shows](ADMESH-PLUS-V3-GMESH-EVALUATION.md#what-the-source-shows).
+
 ## 1. Why a representation is the blocker
 
 T1 feeds channel networks / flood-control features into the mesher as **internal
