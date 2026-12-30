@@ -240,12 +240,37 @@ def _check(p, t, nb, m):
     return True
 
 
-def _order(p, low, size):
-    """Rows of cells, every second row backwards, so that neighbors follow each other."""
-    cells = max(int(np.sqrt(len(p) / 4.0)), 1)
-    ij = np.minimum(((p - low) / size * cells).astype(np.int64), cells - 1)
-    x = np.where(ij[:, 1] % 2 == 0, ij[:, 0], cells - 1 - ij[:, 0])
-    return np.argsort(ij[:, 1] * cells + x, kind="stable")
+def _snake(p):
+    """Rows of points with equal counts, every second row backwards.
+
+    Neighbors in the order are then close together, also where the points are
+    much denser in one place than in another.
+    """
+    n = len(p)
+    rows = max(int(np.sqrt(n / 4.0)), 1)
+    row = np.empty(n, dtype=np.int64)
+    row[np.argsort(p[:, 1], kind="stable")] = np.arange(n) * rows // n
+    return np.lexsort((np.where(row % 2 == 0, p[:, 0], -p[:, 0]), row))
+
+
+def _order(p):
+    """Insertion order: rounds of random points, each about twice the one before.
+
+    Inserting row after row makes long chains of flips when the points lie in
+    regular rows, as they do in an even mesh. A coarse random start prevents that
+    (Amenta, Choi and Rote 2003). The random numbers are always the same.
+    """
+    pick = np.random.default_rng(0).permutation(len(p))
+    ends = [len(p)]
+    while ends[-1] > 500:
+        ends.append(ends[-1] // 2)
+    parts = []
+    start = 0
+    for end in reversed(ends):
+        part = np.sort(pick[start:end])
+        parts.append(part[_snake(p[part])])
+        start = end
+    return np.concatenate(parts)
 
 
 def delaunay(p):
@@ -263,7 +288,7 @@ def delaunay(p):
     if not size > 0.0:
         return None
     q = p - low
-    t, nb, m, status = _build(q, _order(p, low, size), (1e-14 * size) ** 2)
+    t, nb, m, status = _build(q, _order(q), (1e-14 * size) ** 2)
     if status or not _check(q, t, nb, m):
         return None
     t = t[:m]

@@ -60,6 +60,23 @@ def test_grid(offset):
     assert len(np.unique(t)) == len(p)
 
 
+def test_insertion_starts_with_points_from_everywhere():
+    """Row-by-row insertion took about 15 times longer on a million points in rows."""
+    n = 120
+    x, y = np.meshgrid(np.arange(n) * 1.0, np.arange(n) * np.sqrt(3) / 2)
+    x[1::2] += 0.5
+    p = np.column_stack([x.ravel(), y.ravel()])
+    order = own._order(p)
+    assert np.array_equal(np.sort(order), np.arange(len(p)))
+    assert np.array_equal(order, own._order(p))
+    t = own.delaunay(p)
+    _assert_tiles_hull(p, t)
+    # The rounds up to a sixteenth of the points cover all four quarters evenly.
+    first = p[order[: len(p) // 16]]
+    share = np.histogram2d(*first.T, bins=2, range=[[0, x.max()], [0, y.max()]])[0]
+    assert share.min() > 0.8 * len(first) / 4
+
+
 def test_points_on_a_circle():
     p = np.column_stack([np.cos(_a), np.sin(_a)])
     t = own.delaunay(p)
