@@ -114,9 +114,9 @@ Numba kernels cut the Western North Atlantic benchmark from 1257.5 s (v0.2.1) to
 
 Current release: 1.3.0 (2026-12-24); see [CHANGELOG](CHANGELOG.md). The names in the public API (`admesh.__all__`) stay for 1.x; the changelog lists every change in behaviour. The `admesh.<stage>` compatibility modules stay through 1.x and are removed no earlier than 2.0.
 
-- **Now:** 1D–2D constraint extraction ([#186](https://github.com/domattioli/ADMESH/issues/186)).
-- **Next:** single-mesh parallel speed-up ([#216](https://github.com/domattioli/ADMESH/issues/216), [#218](https://github.com/domattioli/ADMESH/issues/218)).
-- **Later:** 3D ADMESH ([#220](https://github.com/domattioli/ADMESH/issues/220)); integration with [QuADMESH](https://github.com/domattioli/QuADMESH) (quads) and [CHILmesh](https://github.com/domattioli/CHILmesh) (mesh data structure and smoothing).
+- **Now:** comparison with ADMESH+ v3 and GMesh from the published papers ([#186](https://github.com/domattioli/ADMESH/issues/186)).
+- **Next:** faster single meshes ([#216](https://github.com/domattioli/ADMESH/issues/216)) and a study of grid stages on the GPU ([#218](https://github.com/domattioli/ADMESH/issues/218)).
+- **Later:** meshes from a text description ([#241](https://github.com/domattioli/ADMESH/issues/241)); integration with [QuADMESH](https://github.com/domattioli/QuADMESH) (quads) and [CHILmesh](https://github.com/domattioli/CHILmesh) (mesh data structure and smoothing).
 
 ## Citation
 

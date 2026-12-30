@@ -1,15 +1,27 @@
-name: Zenodo metadata
+name: Zenodo
 
-# Manual only. Edits the metadata of one Zenodo record from zenodo/patches/<id>.json.
+# Two jobs.
+# release: puts a new version on Zenodo with the source archive and the picture
+#   zenodo/images/<tag>.jpg. Runs when a GitHub release is published, but only if the
+#   repository variable ZENODO_UPLOAD is "true". Switch off Zenodo's own GitHub link
+#   before you set it, or each release gets two records. By hand: release-test makes a
+#   draft, checks it and deletes it; release-publish publishes it.
+# patch: by hand only. Edits the metadata of one record from zenodo/patches/<id>.json.
 # dry-run prints the diff and writes nothing; apply edits and republishes the record.
 # discard drops an open edit of the record.
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       record_id:
-        description: Zenodo record id (must have a file in zenodo/patches/)
-        required: true
+        description: For the patch modes, the record id (must have a file in zenodo/patches/)
+        required: false
+        type: string
+      tag:
+        description: For the release modes, the tag, for example v1.4.0
+        required: false
         type: string
       mode:
         description: dry-run prints the diff only; apply edits and publishes; discard drops an open edit
@@ -19,14 +31,45 @@ on:
           - dry-run
           - apply
           - discard
+          - release-test
+          - release-publish
         default: dry-run
 
 permissions:
   contents: read
 
 jobs:
+  release:
+    name: Upload release and picture
+    if: >-
+      (github.event_name == 'release' && vars.ZENODO_UPLOAD == 'true') ||
+      (github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'release-'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: zenodo-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Upload to Zenodo
+        env:
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+          REPO: ${{ github.repository }}
+          CONCEPT: "20264085"
+          TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+          MODE: ${{ (github.event_name == 'release' || inputs.mode == 'release-publish') && 'publish' || 'test' }}
+        run: python scripts/zenodo_release.py
+
   patch:
     name: Patch record metadata
+    if: github.event_name == 'workflow_dispatch' && !startsWith(inputs.mode, 'release-')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
