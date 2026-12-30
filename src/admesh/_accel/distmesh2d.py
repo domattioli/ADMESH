@@ -1,8 +1,13 @@
 """Faster driver for :func:`admesh._stages.distmesh.distmesh2d` (#216).
 
 :func:`distmesh2d` here runs the same iteration as the locked port, in the same
-order and with the same rounding, so the mesh is identical bit for bit. It only
-skips work whose result is already known:
+order and with the same rounding. Below ``OWN_DELAUNAY_FROM`` points the mesh is
+identical bit for bit. From there on :mod:`admesh._accel.delaunay` triangulates
+the points in the loop. It can choose other triangles than SciPy where points lie
+on one circle or almost coincide, so the mesh can differ from the port's.
+``ADMESH_DELAUNAY=scipy`` in the environment keeps the port's mesh at every size.
+
+The loop also skips work whose result is already known:
 
 * a pinned node that the boundary projection left unchanged is never projected
   again (its force is zero, so the projection would return the same point);
@@ -14,13 +19,16 @@ skips work whose result is already known:
   ``np.bincount``, which adds in the same order as ``np.add.at``.
 
 The locked port stays the reference: ``tests/test_accel_distmesh2d.py`` compares
-the two. This module is plain NumPy on purpose, so it compiles nothing.
+the two. Below ``OWN_DELAUNAY_FROM`` points this module compiles nothing.
 """
 from __future__ import annotations
+
+import os
 
 import numpy as np
 from scipy.spatial import cKDTree
 
+from admesh._accel.delaunay import delaunay
 from admesh._fast_sdf import fast_sdf
 from admesh._stages import distmesh as _dm
 from admesh.api import _translated
@@ -28,6 +36,10 @@ from admesh.api import _translated
 # All functions that a factory returns share one code object, and only they do.
 _FAST_SDF_CODE = fast_sdf([np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])]).__code__
 _TRANSLATED_CODE = _translated(len, np.zeros(2)).__code__
+
+# From this many points on, the loop uses admesh._accel.delaunay. Below it the time
+# saved is small, and the first call has to compile (about 6 s, once per install).
+OWN_DELAUNAY_FROM = 2000
 
 
 def _is_exact(fd):
@@ -71,6 +83,13 @@ def _force_step(p, bars, hbars, Fscale, deltat, nfix):
         f = np.concatenate([Fvec[:, axis], -Fvec[:, axis]])
         p_new[nfix:, axis] += deltat * np.bincount(ends, f, minlength=n)[nfix:]
     return p_new
+
+
+def _triangles(p):
+    """Delaunay triangles of all points, for one round of the loop."""
+    own = os.environ.get("ADMESH_DELAUNAY", "").strip().lower() != "scipy"
+    t = delaunay(p) if own and len(p) >= OWN_DELAUNAY_FROM else None
+    return _dm._delaunay(p) if t is None else t
 
 
 def _add_fixed_points(p, pfix, geps):
@@ -125,7 +144,7 @@ def distmesh2d(
     for k in range(niter):
         if pold is None or _length(p - pold).max() / h0 > ttol:
             pold = p.copy()
-            t_all = _dm._delaunay(p)
+            t_all = _triangles(p)
             cen = (p[t_all[:, 0]] + p[t_all[:, 1]] + p[t_all[:, 2]]) / 3.0
             if exact:
                 inside = depth[t_all] + _length(cen[:, None] - seen[t_all]) < limit

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- `triangulate` is faster on meshes of 2,000 points and more, because it now has its own Delaunay triangulation for the solver loop (#216). On the Western North Atlantic test domain with `boundary="fixed"`, the time fell from 6.7 to 3.5 seconds for 5,000 nodes, from 136 to 35 seconds for 98,000, and from 21 to 7 minutes for a million. The first large mesh after an installation takes about 6 seconds more, once, to compile.
+- Those meshes can differ slightly from the ones of 1.3.0. Quality and the number of elements stay about the same. Set `ADMESH_DELAUNAY=scipy` in the environment to get the mesh of 1.3.0. Smaller meshes do not change.
+
 ## [1.3.0] - 2026-12-24
 
 ### What you must do

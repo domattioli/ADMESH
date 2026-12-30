@@ -1565,8 +1565,9 @@ def _solve(port_domain, h0: float, fh: Callable | None, opts: dict) -> tuple:
     """Run distmesh on a port ``Domain`` and return ``(p, t)``.
 
     The loop in :mod:`admesh._accel.distmesh2d` returns the port's mesh bit for
-    bit in less time (#216). ``ADMESH_ACCEL=0`` in the environment runs the port
-    itself. So does replacing a function of ``admesh._stages.routine``, as
+    bit in less time below 2,000 points (#216). Larger meshes can differ slightly;
+    ``ADMESH_DELAUNAY=scipy`` in the environment prevents that. ``ADMESH_ACCEL=0``
+    runs the port itself. So does replacing a function of ``admesh._stages.routine``, as
     benchmarks and tests do to time or stub the solver.
     """
     from admesh._stages import distmesh, routine
