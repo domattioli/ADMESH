@@ -129,3 +129,30 @@ def test_thinning_keeps_the_order_of_importance_and_the_gaps():
     assert np.median(edge) > 0.25
     shape = shapely.Polygon(out)
     assert shape.is_valid and abs(shape.area - 8.0) < 0.3
+
+
+@pytest.mark.parametrize("k", [40, 160])
+@pytest.mark.parametrize("name", COASTS)
+def test_a_raw_coast_is_fitted_without_being_asked(name, k):
+    """At 40 the short edges tell; wnat_test at 160 only shows in the finished mesh."""
+    domain = admesh.Domain.from_polygon(coast(name))
+    h = float(max(np.ptp(domain.pts, axis=0)) / k)
+    with pytest.warns(UserWarning, match="more detail than the elements can follow.*simplify=False"):
+        mesh = admesh.triangulate(domain, h_max=h, seed=0)
+    assert mesh.equals(admesh.triangulate(domain, h_max=h, seed=0, simplify="auto"))
+
+
+def test_no_fitting_when_the_outline_must_stay():
+    domain = admesh.Domain.from_polygon(coast("wnat_test"))
+    h = float(max(np.ptp(domain.pts, axis=0)) / 40)
+    call = dict(h_max=h, seed=0, quality_gate=None)
+    all_kept = {tuple(x) for x in admesh.triangulate(domain, simplify=False, **call).nodes.tolist()}
+    assert {tuple(x) for x in domain.pts.tolist()} <= all_kept
+    with pytest.raises(ValueError, match="min_q"):
+        admesh.triangulate(domain, h_max=h, seed=0, simplify=False)
+
+
+def test_the_first_error_stands_when_fitting_does_not_help():
+    strip = [(0, 0), (3, 0), (3, 0.1), (0, 0.02)]
+    with pytest.raises(ValueError, match="min_q"):
+        admesh.triangulate(admesh.Domain.from_polygon(strip), h_max=0.2, seed=0)

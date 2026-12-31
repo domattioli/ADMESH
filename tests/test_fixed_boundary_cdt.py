@@ -125,5 +125,5 @@ def test_wnat_example_is_watertight(h_max):
     rings = [np.asarray(r, dtype=float) for r in json.load(open(WNAT))["rings"]]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        m = admesh.triangulate(d, h_min=0.3, h_max=h_max, quality_gate=(0, 0))
+        m = admesh.triangulate(d, h_min=0.3, h_max=h_max, quality_gate=(0, 0), simplify=False)
     _check(m, rings)
