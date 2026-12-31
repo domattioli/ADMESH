@@ -28,9 +28,9 @@ def _interior_in_channel(m, dom):
 
 def test_opt_in_refines_channel():
     dom = _dom()
-    m_on = admesh.triangulate(dom, h_max=0.25, seed=0, boundary="fixed",
+    m_on = admesh.triangulate(dom, h_max=0.25, seed=0, boundary="fixed", solver="classic",
                               quality_gate=(0, 0), channel_refine=True)
-    m_off = admesh.triangulate(dom, h_max=0.25, seed=0, boundary="fixed",
+    m_off = admesh.triangulate(dom, h_max=0.25, seed=0, boundary="fixed", solver="classic",
                                quality_gate=(0, 0), channel_refine=False)
     assert _interior_in_channel(m_on, dom).any()
     assert (m_on.quality < 0.3).sum() < (m_off.quality < 0.3).sum()
@@ -159,7 +159,7 @@ def _smallest(fh, dom):
 def test_lattice_starts_at_the_smallest_size_of_the_field(boundary, monkeypatch):
     """Coarser would lose the channel, finer would refine the whole domain."""
     dom = _dom()
-    h0, fh = _solver_input(monkeypatch, dom, h_max=0.25, boundary=boundary)
+    h0, fh = _solver_input(monkeypatch, dom, h_max=0.25, boundary=boundary, solver="classic")
     smallest = _smallest(fh, dom)
     assert smallest < 0.25 / 4
     assert 0.95 * smallest <= h0 <= 1.05 * smallest

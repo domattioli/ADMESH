@@ -1242,6 +1242,38 @@ def _split_collinear(p: np.ndarray, t: np.ndarray, tol: float = 1e-9) -> np.ndar
     return t
 
 
+def _thinned(p, share, h0, seed):
+    """Choose the given share of the points, evenly spread: a mask.
+
+    The points are visited along a Hilbert curve, and one is taken each time the shares
+    add up to one more. Choosing each point by chance leaves gaps and crowds, which the
+    solver then has to smooth out.
+    """
+    cell = ((p - p.min(axis=0)) / h0).astype(np.int64)
+    side = 1 << int(cell.max(initial=1)).bit_length()
+    x, y = cell[:, 0].copy(), cell[:, 1].copy()
+    along = np.zeros(len(p), dtype=np.int64)
+    s = side >> 1
+    while s:
+        rx, ry = (x & s) > 0, (y & s) > 0
+        along += s * s * ((3 * rx) ^ ry)
+        turn = ~ry
+        flip = turn & rx
+        x, y = np.where(flip, side - 1 - x, x), np.where(flip, side - 1 - y, y)
+        x, y = np.where(turn, y, x), np.where(turn, x, y)
+        s >>= 1
+    order = np.argsort(along, kind="stable")
+    total = np.cumsum(share[order]) + np.random.default_rng(seed).random()
+    out = np.zeros(len(p), dtype=bool)
+    out[order] = np.diff(np.floor(total), prepend=0.0) > 0
+    return out
+
+
+def _port_wanted() -> bool:
+    """Whether ``ADMESH_ACCEL=0`` asks for the generator of the MATLAB port."""
+    return os.environ.get("ADMESH_ACCEL", "1").strip().lower() in ("0", "false")
+
+
 def _solve_fast(
     rings, ring_nodes, n_verts, keep_points, sdf, fh, h0, bbox, *, line_nodes=None, line_chains=(),
     seed=0, niter=None, dptol=None, ttol=None, initial_points=None, on_iter=None,
@@ -1285,7 +1317,7 @@ def _solve_fast(
     # Half the distance between two rows of the lattice, so that the density stays right.
     ok = away > 0.43 * size
     if initial_points is None and len(p):
-        ok &= np.random.default_rng(seed).random(len(p)) < (size.min() / size) ** 2
+        ok &= _thinned(p, (size.min() / size) ** 2, h0, seed)
     p, size = p[ok], size[ok]
     if len(pinned) > len(ring_nodes) and len(p):
         ok = cKDTree(pinned[len(ring_nodes):]).query(p)[0] > 0.6 * size
@@ -1633,7 +1665,7 @@ def _solve(port_domain, h0: float, fh: Callable | None, opts: dict) -> tuple:
     from admesh._stages import distmesh, routine
 
     if (
-        os.environ.get("ADMESH_ACCEL", "1").strip().lower() in ("0", "false")
+        _port_wanted()
         or routine.distmesh2d is not distmesh.distmesh2d
         or routine.triangulate.__module__ != routine.__name__
     ):
@@ -1660,7 +1692,7 @@ def triangulate(
     background: str = "uniform",
     seed: int | None = None,
     max_iter: int | None = None,
-    solver: str = "classic",
+    solver: str = "fast",
     initial_points: "np.ndarray | None" = None,
     # Advisory default, NOT a binding invariant (#140):
     # (0.30, 0.60) is an MVP port-sanity smoke floor, caller-overridable. Mesh
@@ -1710,12 +1742,13 @@ def triangulate(
         Random seed for reproducibility.
     max_iter : int or None
         Maximum iterations for mesh generation.
-    solver : {'classic', 'fast'}
-        ``'classic'`` (default) is the distmesh loop of the MATLAB version.
-        ``'fast'`` starts from the same nodes, triangulates once and then moves
-        only the nodes that are not in place yet. It also repairs flat triangles
-        at the end. It needs Numba, ``boundary='fixed'`` and a domain with an
-        outline that does not cross itself; otherwise the classic solver runs.
+    solver : {'fast', 'classic'}
+        ``'fast'`` (default) triangulates once and then moves only the nodes
+        that are not in place yet. It also repairs flat triangles at the end. It
+        needs Numba, ``boundary='fixed'`` and a domain with an outline that does
+        not cross itself; otherwise the classic solver runs.
+        ``'classic'`` is the distmesh loop of the MATLAB version. It makes the
+        meshes of ADMESH 1.3.0 and earlier, up to small differences.
     quality_gate : tuple[float, float] or None
         Smallest and mean quality that the mesh must reach; a lower value
         raises a ``ValueError``. Default: (0.30, 0.60). Pass None or
@@ -2358,7 +2391,7 @@ def triangulate(
             )
 
     fast = None
-    if solver == "fast" and ring_nodes is not None and _crossing is None:
+    if solver == "fast" and not _port_wanted() and ring_nodes is not None and _crossing is None:
         fast = _solve_fast(
             _rings, ring_nodes, len(_verts), _keep, _sdf, fh, h0, port_domain.bbox,
             line_nodes=_line_p, line_chains=_chains, **opts,

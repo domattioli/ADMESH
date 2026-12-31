@@ -51,9 +51,9 @@ PARITY_LIMIT = 1e-10
 
 # The triangulate() arguments are fixed here and written into the output.
 CALL_ARGS = {
-    "WNAT": {"h_max": 0.5, "quality_gate": [0.0, 0.0]},
-    "ENPAC": {"h_max": 1.0, "quality_gate": [0.0, 0.0]},
-    "TINY": {"h_max": 0.25, "quality_gate": [0.0, 0.0]},
+    "WNAT": {"h_max": 0.5, "quality_gate": [0.0, 0.0], "solver": "classic"},
+    "ENPAC": {"h_max": 1.0, "quality_gate": [0.0, 0.0], "solver": "classic"},
+    "TINY": {"h_max": 0.25, "quality_gate": [0.0, 0.0], "solver": "classic"},
 }
 
 

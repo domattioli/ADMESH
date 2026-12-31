@@ -253,16 +253,15 @@ def ring_segments(points: np.ndarray, rings, rel_tol: float = 1e-7) -> np.ndarra
     out: list[tuple[int, int]] = []
     for ring in rings:
         r = np.asarray(ring, dtype=np.float64).reshape(-1, 2)
+        ends = np.roll(r, -1, axis=0)
+        lengths = np.hypot(*(ends - r).T)
+        near = tree.query_ball_point(0.5 * (r + ends), 0.5 * lengths * (1.0 + 1e-9) + rel_tol * lengths)
         for i in range(len(r)):
-            a, b = r[i], r[(i + 1) % len(r)]
+            a, b, L = r[i], ends[i], float(lengths[i])
             d = b - a
-            L = float(np.hypot(d[0], d[1]))
             if L == 0.0:
                 continue
-            cand = np.asarray(
-                tree.query_ball_point(0.5 * (a + b), 0.5 * L * (1.0 + 1e-9) + rel_tol * L),
-                dtype=np.int64,
-            )
+            cand = np.asarray(near[i], dtype=np.int64)
             rel = p[cand] - a
             s = (rel @ d) / (L * L)
             perp = np.abs(d[0] * rel[:, 1] - d[1] * rel[:, 0]) / L

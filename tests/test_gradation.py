@@ -37,7 +37,7 @@ def test_sizes_grow_as_asked(g: float, how: dict) -> None:
 
 
 def test_a_limited_step_has_better_triangles() -> None:
-    call = dict(h_max=0.2, size_field=step, quality_gate=None)
+    call = dict(h_max=0.2, size_field=step, quality_gate=None, solver="classic")  # fast repairs them
     assert admesh.triangulate(BOX, **call).quality.min() < 0.3
     assert admesh.triangulate(BOX, gradation=0.2, **call).quality.min() > 0.6
 
@@ -55,7 +55,7 @@ def test_user_contributions_and_medial_sizes_are_limited() -> None:
     "how", [{"channel_refine": True}, {"channel_refine": True, "boundary": "free"}, {"background": "octree"}]
 )
 def test_replaces_the_built_in_limit(how: dict) -> None:
-    call = dict(h_max=0.2, quality_gate=None, **({"size_field": step} if "background" in how else {}), **how)
+    call = dict(h_max=0.2, quality_gate=None, solver="classic", **({"size_field": step} if "background" in how else {}), **how)
     default = admesh.triangulate(DUMBBELL, **call)
     assert default.equals(admesh.triangulate(DUMBBELL, gradation=0.2, **call))
     assert admesh.triangulate(DUMBBELL, gradation=0.08, **call).n_nodes > 1.2 * default.n_nodes

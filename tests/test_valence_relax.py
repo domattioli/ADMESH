@@ -259,7 +259,8 @@ def test_the_same_result_without_numba(monkeypatch) -> None:
 def test_triangulate_can_balance_its_mesh(boundary: str) -> None:
     inner = [(0.41, 1.37), (1.93, 0.52)]
     domain = replace(L_SHAPE, pfix=np.array(inner))
-    call = dict(h_max=0.12, boundary=boundary, quality_gate=None)
+    # The fast solver leaves less to balance.
+    call = dict(h_max=0.12, boundary=boundary, quality_gate=None, solver="classic")
     plain = admesh.triangulate(domain, **call)
     mesh = admesh.triangulate(domain, balance_valence=True, **call)
 
@@ -286,7 +287,7 @@ def test_far_from_the_origin_triangulate_keeps_its_fixed_points() -> None:
 
 def test_many_fixed_points_stay_when_triangulate_balances() -> None:
     """The nodes that would move are the points to keep, so that losing them shows."""
-    call = dict(h_max=0.12, quality_gate=None)
+    call = dict(h_max=0.12, quality_gate=None, solver="classic")
     plain, balanced = (admesh.triangulate(L_SHAPE, balance_valence=on, **call) for on in (False, True))
     moved = plain.nodes[(plain.nodes != balanced.nodes).any(axis=1)]
     assert len(moved) >= 25
