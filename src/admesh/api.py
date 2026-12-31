@@ -1793,7 +1793,8 @@ def triangulate(
         Default None does that by itself, with a warning, when at least half of
         the edges are shorter than a quarter of an element, or when the mesh
         would fail ``quality_gate`` without it. That does not happen with
-        ``initial_points``, ``Domain.constraints`` or declared ``bc_segments``.
+        ``initial_points``, ``channel_refine=True``, ``Domain.constraints`` or
+        declared ``bc_segments``.
         Otherwise it warns when the shortest ring edge is under ``0.25 h``.
         ``False`` keeps every vertex, without a warning.
     channel_refine : bool or None
@@ -1916,8 +1917,9 @@ def triangulate(
     if not isinstance(domain, (_PortDomain, Domain)):
         domain = _load_domain_from_source(domain)
 
-    # A raw coast is fitted to the element size, unless nodes were chosen for this outline.
-    _may_fit = simplify is None and initial_points is None and not (
+    # A raw coast is fitted to the element size, unless nodes were chosen for this
+    # outline or its narrow channels should get smaller elements.
+    _may_fit = simplify is None and initial_points is None and not channel_refine and not (
         getattr(domain, "constraints", None)
         or (getattr(domain, "bc_segments", None) and not isinstance(domain.bc_segments, _SourceMeshSegments))
     )
