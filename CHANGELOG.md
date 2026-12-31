@@ -6,12 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- New mesh generator, as an option: `triangulate(solver="fast")` triangulates once and then moves only the nodes that are not in place yet. At the end it repairs flat triangles and corners. In the evals in `benchmarks/evals`, a mesh of 1.15 million nodes takes about 6 seconds instead of 296. The default stays `solver="classic"` until the validation of the new one is done.
 - Lines inside the mesh (#186): `Domain.from_polygon(outline, constraints=[line, ...])` makes channels, levees and other lines into mesh edges. `Mesh.constraints` lists their nodes. With an `h_min`, tight bends get smaller elements. See [Lines inside the mesh](docs/lines-inside-the-mesh.md).
 - Raw coastlines: `triangulate(simplify="auto")` fits the coast to the element size before meshing. Channels, spits and islands too small for an element are left out, straits between larger waters stay open, and the coast gets about one point per element.
 
 ### Changed
-- **New mesh generator.** `triangulate` now triangulates once and then moves only the nodes that are not in place yet. At the end it repairs flat triangles and corners. Meshes differ from those of 1.3.0. In the evals in `benchmarks/evals`, a mesh of 1.15 million nodes takes about 6 seconds instead of 296. For the generator of 1.3.0, pass `solver="classic"`. That one also still runs without Numba, with `boundary="free"`, and where the outline crosses itself.
-- `solver="classic"` is faster on meshes of 2,000 points and more, because it now has its own Delaunay triangulation for the solver loop (#216). On the Western North Atlantic test domain with `boundary="fixed"`, the time fell from 6.7 to 3.5 seconds for 5,000 nodes, from 136 to 35 seconds for 98,000, and from 21 to 7 minutes for a million. The first large mesh after an installation takes about 6 seconds more, once, to compile.
+- `triangulate` is faster on meshes of 2,000 points and more, because it now has its own Delaunay triangulation for the solver loop (#216). On the Western North Atlantic test domain with `boundary="fixed"`, the time fell from 6.7 to 3.5 seconds for 5,000 nodes, from 136 to 35 seconds for 98,000, and from 21 to 7 minutes for a million. The first large mesh after an installation takes about 6 seconds more, once, to compile.
 - Those meshes can differ slightly from the ones of 1.3.0. Quality and the number of elements stay about the same. Set `ADMESH_DELAUNAY=scipy` in the environment to get the mesh of 1.3.0. Smaller meshes do not change.
 
 ## [1.3.0] - 2026-12-24

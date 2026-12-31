@@ -1692,7 +1692,7 @@ def triangulate(
     background: str = "uniform",
     seed: int | None = None,
     max_iter: int | None = None,
-    solver: str = "fast",
+    solver: str = "classic",
     initial_points: "np.ndarray | None" = None,
     # Advisory default, NOT a binding invariant (#140):
     # (0.30, 0.60) is an MVP port-sanity smoke floor, caller-overridable. Mesh
@@ -1742,12 +1742,12 @@ def triangulate(
         Random seed for reproducibility.
     max_iter : int or None
         Maximum iterations for mesh generation.
-    solver : {'fast', 'classic'}
-        ``'fast'`` (default) triangulates once and then moves only the nodes
+    solver : {'classic', 'fast'}
+        ``'fast'`` triangulates once and then moves only the nodes
         that are not in place yet. It also repairs flat triangles at the end. It
         needs Numba, ``boundary='fixed'`` and a domain with an outline that does
         not cross itself; otherwise the classic solver runs.
-        ``'classic'`` is the distmesh loop of the MATLAB version. It makes the
+        ``'classic'`` (default) is the distmesh loop of the MATLAB version. It makes the
         meshes of ADMESH 1.3.0 and earlier, up to small differences.
     quality_gate : tuple[float, float] or None
         Smallest and mean quality that the mesh must reach; a lower value

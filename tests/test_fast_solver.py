@@ -137,15 +137,15 @@ def test_blunt_corner_gets_an_edge_into_the_water():
     assert mesh_quality(m.nodes, m.elements)[0] > 0.75
 
 
-def test_default_is_fast_and_the_port_can_be_forced(monkeypatch):
+def test_default_is_classic_and_the_port_can_be_forced(monkeypatch):
     d = admesh.Domain.from_polygon([COAST])
     call = dict(h_max=0.15, seed=0, quality_gate=None)
     classic = admesh.triangulate(d, solver="classic", **call)
-    default = admesh.triangulate(d, **call)
-    assert default.equals(admesh.triangulate(d, solver="fast", **call))
-    assert not np.array_equal(default.nodes, classic.nodes)
+    fast = admesh.triangulate(d, solver="fast", **call)
+    assert admesh.triangulate(d, **call).equals(classic)
+    assert not np.array_equal(fast.nodes, classic.nodes)
     monkeypatch.setenv("ADMESH_ACCEL", "0")
-    assert np.array_equal(admesh.triangulate(d, **call).nodes, classic.nodes)
+    assert np.array_equal(admesh.triangulate(d, solver="fast", **call).nodes, classic.nodes)
 
 
 def test_size_field_and_callback_see_no_points_far_out():
@@ -155,7 +155,7 @@ def test_size_field_and_callback_see_no_points_far_out():
         seen.append(np.array(q))
         return np.full(len(q), 0.2) + 0.05 * q[:, 0]
 
-    admesh.triangulate(admesh.Domain.from_polygon([SQUARE]), h_max=0.3, size_field=size, seed=0,
+    admesh.triangulate(admesh.Domain.from_polygon([SQUARE]), h_max=0.3, size_field=size, seed=0, solver="fast",
                        on_iter=lambda k, p, t: seen.append(np.array(p)))
     lo, hi = np.min(SQUARE, axis=0), np.max(SQUARE, axis=0)
     seen = np.vstack(seen)
