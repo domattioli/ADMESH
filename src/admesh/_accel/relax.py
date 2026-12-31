@@ -10,10 +10,9 @@ edges, and the triangles outside are removed. From then on
 * a node rests when it and its neighbors have stopped moving. In an even mesh the
   seeds away from the coast are in place from the start, and cost next to nothing.
 
-A node moves to the weighted mean of the circumcenters around it (Chen and Holst
-2011, optimal Delaunay triangulation), with weights that let the edges follow the
-size field. After that :func:`_polish` works on the triangles that are still
-flat: it flips edges and moves nodes so that the worst triangle gets better.
+A node is pushed away by the neighbors that are closer than the size field asks for, as
+in distmesh. After that :func:`_polish` works on the triangles that are still flat: it flips
+edges and moves nodes so that the worst triangle gets better.
 """
 from __future__ import annotations
 
@@ -249,8 +248,8 @@ def _sweep(p, t, nb, held, one, fixed, awake, h, tol, pull):
             a = t[i, (k + 1) % 3]
             ax, ay = x - p[a, 0], y - p[a, 1]
             now = np.sqrt(ax * ax + ay * ay)
-            want = 1.2 * scale * 0.5 * (h[v] + h[a])
-            push = 0.3 * max(want - now, 0.0) / now
+            want = 1.1 * scale * 0.5 * (h[v] + h[a])
+            push = 0.4 * max(want - now, 0.0) / now
             dx += push * ax
             dy += push * ay
         far = np.sqrt(dx * dx + dy * dy) / h[v]
@@ -427,7 +426,7 @@ def _polish(p, h, t, nb, held, one, fixed, slides, goal, rounds):
             break
 
 
-def relax(free, pinned, segments, inside, size, *, lines=None, slides=None, tol=5e-3, rest=0.01, sweeps=200, goal=0.9, on_sweep=None):
+def relax(free, pinned, segments, inside, size, *, lines=None, slides=None, tol=2e-3, rest=0.01, sweeps=200, goal=0.9, on_sweep=None):
     """Mesh the region bounded by ``segments``; return ``(p, t)`` or ``None``.
 
     Parameters
