@@ -107,9 +107,9 @@ def test_plain_and_coarse_calls_keep_the_lattice_spacing(monkeypatch):
 
     monkeypatch.setattr(routine, "triangulate", spy)
     domain = _domain_from_polygon([SQUARE])
-    admesh.triangulate(domain, h_max=0.2, **KW)
-    admesh.triangulate(domain, h_max=0.2, h_min=0.01, **KW)
-    admesh.triangulate(domain, h_max=0.2, size_field=lambda p: np.full(len(p), 0.3), **KW)
+    admesh.triangulate(domain, solver="classic", h_max=0.2, **KW)
+    admesh.triangulate(domain, solver="classic", h_max=0.2, h_min=0.01, **KW)
+    admesh.triangulate(domain, solver="classic", h_max=0.2, size_field=lambda p: np.full(len(p), 0.3), **KW)
     assert seen == [0.2, 0.2, 0.2]
 
 

@@ -113,3 +113,19 @@ def test_wrong_values_and_lines_are_refused():
     d = admesh.Domain.from_polygon([(0, 0), (1, 0), (1, 1), (0, 1)], constraints=[[(0.2, 0.5), (0.8, 0.5)]])
     with pytest.raises(ValueError, match="constraints"):
         admesh.triangulate(d, h_max=0.2, simplify="auto")
+
+
+def test_thinning_keeps_the_order_of_importance_and_the_gaps():
+    """A wavy strip: the points between the crests go, and the two banks do not meet."""
+    x = np.linspace(0, 10, 401)
+    low, high = 0.02 * np.sin(8 * x), 0.8 + 0.02 * np.sin(8 * x)
+    ring = np.vstack([np.column_stack([x, low]), np.column_stack([x, high])[::-1]])
+    from admesh._coast import _thin
+
+    out, = _thin([ring], lambda p: np.full(len(p), 0.5), 0.6, 0.05, 0.5)
+    assert 30 < len(out) < 80
+    assert set(map(tuple, out)) <= set(map(tuple, ring))
+    edge = np.hypot(*(np.roll(out, -1, axis=0) - out).T)
+    assert np.median(edge) > 0.25
+    shape = shapely.Polygon(out)
+    assert shape.is_valid and abs(shape.area - 8.0) < 0.3

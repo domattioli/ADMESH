@@ -206,10 +206,10 @@ def relax_ring(
     # Initial seeds: every vertex plus per-edge interior points at ~h.
     s_list: list[float] = []
     pin_list: list[bool] = []
+    h_edge = _h_of(fh, R.xy((R.cum[:-1] + R.cum[1:]) / 2.0), h0)
     for i in range(n):
         s0, s1 = R.cum[i], R.cum[i + 1]
-        mid = R.xy(np.array([(s0 + s1) / 2.0]))
-        h_e = float(_h_of(fh, mid, h0)[0])
+        h_e = float(h_edge[i])
         nseg = max(int(round((s1 - s0) / h_e)), 1)
         s_list.append(s0)
         pin_list.append(bool(is_corner[i]))
@@ -259,11 +259,13 @@ def relax_ring(
 
     history: list[np.ndarray] = [to_xy(u)] if record_history else []
 
+    hm = None
     for _ in range(int(max_iter)):
-        u_ext = np.append(u, L)
-        l = np.diff(u_ext)
-        mid = 0.5 * (u_ext[:-1] + u_ext[1:])
-        hm = _h_of(fh, to_xy(mid), h0)
+        if hm is None:  # otherwise the values from the end of the last round still hold
+            u_ext = np.append(u, L)
+            l = np.diff(u_ext)
+            mid = 0.5 * (u_ext[:-1] + u_ext[1:])
+            hm = _h_of(fh, to_xy(mid), h0)
         l0 = FSCALE * hm * l.sum() / hm.sum()
         F = np.maximum(l0 - l, 0.0)
         Fn = np.roll(F, 1) - F  # +left bar, -right bar
@@ -300,6 +302,7 @@ def relax_ring(
             pin = np.concatenate([pin[keep], np.zeros(len(new_u), dtype=bool)])
             o = np.argsort(u, kind="stable")
             u, pin = u[o], pin[o]
+            hm = None
 
         if record_history:
             history.append(to_xy(u))

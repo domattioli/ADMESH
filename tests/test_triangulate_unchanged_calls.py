@@ -96,7 +96,7 @@ def test_mesh_is_the_one_made_at_the_old_spacing(call, rings, boundary):
     domain = _domain_from_polygon(rings)
     h0, fh = old(domain, boundary)
     nodes, elements = _by_hand(domain, h0, fh, boundary)
-    m = admesh.triangulate(domain, boundary=boundary, seed=0, quality_gate=(0.0, 0.0), **kwargs)
+    m = admesh.triangulate(domain, boundary=boundary, seed=0, solver="classic", quality_gate=(0.0, 0.0), **kwargs)
     np.testing.assert_array_equal(m.nodes, nodes)
     np.testing.assert_array_equal(m.elements, elements)
 
@@ -108,6 +108,6 @@ def test_wnat_channel_refine_is_the_mesh_made_at_the_old_spacing():
     h = 2.0
     fh = build_channel_field([domain.pts, *domain.holes], h / 8, h, g=0.2)
     nodes, elements = _by_hand(domain, fh.h_floor, fh, "fixed")
-    m = admesh.triangulate(domain, h_max=h, channel_refine=True, seed=0, quality_gate=(0.0, 0.0))
+    m = admesh.triangulate(domain, h_max=h, channel_refine=True, seed=0, solver="classic", quality_gate=(0.0, 0.0))
     np.testing.assert_array_equal(m.nodes, nodes)
     np.testing.assert_array_equal(m.elements, elements)

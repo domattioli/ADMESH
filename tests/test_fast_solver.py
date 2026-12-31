@@ -115,7 +115,7 @@ def test_max_iter_and_on_iter():
 
 def test_classic_runs_where_fast_cannot(monkeypatch):
     d = admesh.Domain.from_polygon([COAST])
-    old = admesh.triangulate(d, h_max=0.15, seed=0)
+    old = admesh.triangulate(d, h_max=0.15, seed=0, solver="classic")
     free = [admesh.triangulate(d, h_max=0.15, seed=0, boundary="free", solver=s).nodes for s in ("classic", "fast")]
     assert np.array_equal(*free)
     monkeypatch.setattr(relax, "delaunay", lambda p: None)
@@ -127,3 +127,36 @@ def test_classic_runs_where_fast_cannot(monkeypatch):
 def test_unknown_solver():
     with pytest.raises(ValueError, match="solver must be"):
         admesh.triangulate(admesh.Domain.from_polygon([SQUARE]), h_max=0.2, solver="quick")
+
+
+def test_blunt_corner_gets_an_edge_into_the_water():
+    """A corner of 101 degrees cut off by one triangle would be the worst of the mesh."""
+    ring = np.array([(-1, -1), (1, -1), (1, 1), (-1, 1), (-1.4, 0)], dtype=float)
+    m = _run([ring], 0.05)
+    _check(m, [ring])
+    assert mesh_quality(m.nodes, m.elements)[0] > 0.75
+
+
+def test_default_is_fast_and_the_port_can_be_forced(monkeypatch):
+    d = admesh.Domain.from_polygon([COAST])
+    call = dict(h_max=0.15, seed=0, quality_gate=None)
+    classic = admesh.triangulate(d, solver="classic", **call)
+    default = admesh.triangulate(d, **call)
+    assert default.equals(admesh.triangulate(d, solver="fast", **call))
+    assert not np.array_equal(default.nodes, classic.nodes)
+    monkeypatch.setenv("ADMESH_ACCEL", "0")
+    assert np.array_equal(admesh.triangulate(d, **call).nodes, classic.nodes)
+
+
+def test_size_field_and_callback_see_no_points_far_out():
+    seen = []
+
+    def size(q):
+        seen.append(np.array(q))
+        return np.full(len(q), 0.2) + 0.05 * q[:, 0]
+
+    admesh.triangulate(admesh.Domain.from_polygon([SQUARE]), h_max=0.3, size_field=size, seed=0,
+                       on_iter=lambda k, p, t: seen.append(np.array(p)))
+    lo, hi = np.min(SQUARE, axis=0), np.max(SQUARE, axis=0)
+    seen = np.vstack(seen)
+    assert (seen > lo - (hi - lo)).all() and (seen < hi + (hi - lo)).all()

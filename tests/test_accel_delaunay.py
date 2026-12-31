@@ -124,22 +124,22 @@ def _spy(monkeypatch):
 
 def test_loop_uses_it_for_large_meshes_only(monkeypatch):
     calls = _spy(monkeypatch)
-    admesh.triangulate(COAST, h_max=0.15, max_iter=5, quality_gate=(0, 0))
+    admesh.triangulate(COAST, solver="classic", h_max=0.15, max_iter=5, quality_gate=(0, 0))
     assert calls == []
     monkeypatch.setattr(accel, "OWN_DELAUNAY_FROM", 100)
-    admesh.triangulate(COAST, h_max=0.15, max_iter=5, quality_gate=(0, 0))
+    admesh.triangulate(COAST, solver="classic", h_max=0.15, max_iter=5, quality_gate=(0, 0))
     assert calls and min(calls) >= 100
     calls.clear()
     monkeypatch.setenv("ADMESH_DELAUNAY", "scipy")
-    admesh.triangulate(COAST, h_max=0.15, max_iter=5, quality_gate=(0, 0))
+    admesh.triangulate(COAST, solver="classic", h_max=0.15, max_iter=5, quality_gate=(0, 0))
     assert calls == []
 
 
 def test_loop_falls_back_to_scipy(monkeypatch):
-    want = admesh.triangulate(COAST, h_max=0.15, quality_gate=(0, 0))
+    want = admesh.triangulate(COAST, solver="classic", h_max=0.15, quality_gate=(0, 0))
     monkeypatch.setattr(accel, "OWN_DELAUNAY_FROM", 0)
     monkeypatch.setattr(accel, "delaunay", lambda p: None)
-    got = admesh.triangulate(COAST, h_max=0.15, quality_gate=(0, 0))
+    got = admesh.triangulate(COAST, solver="classic", h_max=0.15, quality_gate=(0, 0))
     assert np.array_equal(want.nodes, got.nodes)
     assert np.array_equal(want.elements, got.elements)
 
@@ -151,7 +151,7 @@ def test_large_mesh_is_as_good_as_the_ports(boundary, monkeypatch):
     for name in ("own", "scipy"):
         monkeypatch.setenv("ADMESH_DELAUNAY", name)
         m = admesh.triangulate(
-            COAST, h_max=0.036, boundary=boundary, max_iter=150, quality_gate=(0, 0)
+            COAST, solver="classic", h_max=0.036, boundary=boundary, max_iter=150, quality_gate=(0, 0)
         )
         assert (_areas(m.nodes, m.elements) > 0).all()
         meshes[name] = m
@@ -174,5 +174,5 @@ def test_port_never_uses_it(monkeypatch):
     calls = _spy(monkeypatch)
     monkeypatch.setenv("ADMESH_ACCEL", "0")
     monkeypatch.setattr(accel, "OWN_DELAUNAY_FROM", 0)
-    admesh.triangulate(COAST, h_max=0.2, max_iter=3, quality_gate=(0, 0))
+    admesh.triangulate(COAST, solver="classic", h_max=0.2, max_iter=3, quality_gate=(0, 0))
     assert calls == [] and port._delaunay is not own.delaunay

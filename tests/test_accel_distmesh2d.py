@@ -94,7 +94,7 @@ def _both(monkeypatch, dom, **kw):
     out = []
     for switch in ("0", "1"):
         monkeypatch.setenv("ADMESH_ACCEL", switch)
-        out.append(admesh.triangulate(dom, quality_gate=(0, 0), **kw))
+        out.append(admesh.triangulate(dom, solver="classic", quality_gate=(0, 0), **kw))
         assert len(runs) == int(switch)
     return out
 
@@ -178,17 +178,17 @@ def test_polygon_domain_skips_distance_evaluations(case, monkeypatch):
     for switch in ("0", "1"):
         monkeypatch.setenv("ADMESH_ACCEL", switch)
         points.clear()
-        admesh.triangulate(dom, quality_gate=(0, 0), **kw)
+        admesh.triangulate(dom, solver="classic", quality_gate=(0, 0), **kw)
         counts.append(sum(points))
     assert 0 < counts[1] < 0.5 * counts[0]
 
 
-def test_default_runs_the_loop_and_a_replaced_port_wins(monkeypatch):
+def test_classic_runs_the_loop_and_a_replaced_port_wins(monkeypatch):
     monkeypatch.delenv("ADMESH_ACCEL", raising=False)
     dom = CASES["square"][0]
     loop, runs = accel.distmesh2d, []
     monkeypatch.setattr(accel, "distmesh2d", lambda *a, **k: (runs.append(1), loop(*a, **k))[1])
-    admesh.triangulate(dom, h_max=0.3, quality_gate=(0, 0))
+    admesh.triangulate(dom, h_max=0.3, solver="classic", quality_gate=(0, 0))
     assert runs == [1]
     stub = (np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]), np.array([[0, 1, 2]]))
     for name in ("distmesh2d", "triangulate"):
@@ -238,7 +238,7 @@ def test_same_mesh_and_no_note(case, tmp_path):
         "out = []\n"
         "for switch in '01':\n"
         "    os.environ['ADMESH_ACCEL'] = switch\n"
-        "    out.append(admesh.triangulate(dom, h_max=0.15, quality_gate=(0, 0)))\n"
+        "    out.append(admesh.triangulate(dom, h_max=0.15, solver='classic', quality_gate=(0, 0)))\n"
         "assert np.array_equal(out[0].nodes, out[1].nodes)\n"
         "assert np.array_equal(out[0].elements, out[1].elements)\n"
         "assert 'admesh._accel.distmesh2d' in sys.modules\n"
