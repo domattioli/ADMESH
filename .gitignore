@@ -199,3 +199,4 @@ docs/introspections/
 web_dist/
 
 *.pkl
+benchmarks/evals/rivals.json
