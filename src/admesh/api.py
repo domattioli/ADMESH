@@ -736,17 +736,17 @@ def _derive_boundary_segments(
     type (caller can relabel afterward). A ring follows the edge of one
     region outside the mesh, so it may pass a pinch node several times.
     """
-    # Collect undirected edges with multiplicity.
-    edges: dict[tuple[int, int], int] = {}
-    directed: dict[tuple[int, int], list[int]] = {}
-    for tri in elements:
-        a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
-        for u, v in ((a, b), (b, c), (c, a)):
-            key = (u, v) if u < v else (v, u)
-            edges[key] = edges.get(key, 0) + 1
-            directed.setdefault(u, []).append(v)
-    boundary_edges = {k for k, count in edges.items() if count == 1}
-    if not boundary_edges:
+    if not len(elements):
+        return ()
+    # Directed edges in the order of the triangles, and how often each occurs in either direction.
+    directed = np.asarray(elements, dtype=np.int64)[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    key = directed.min(axis=1) * (int(directed.max()) + 1) + directed.max(axis=1)
+    order = np.argsort(key, kind="stable")
+    key = key[order]
+    differs = key[1:] != key[:-1]
+    single = np.concatenate([[True], differs]) & np.concatenate([differs, [True]])
+    boundary = directed[np.sort(order[single])].tolist()
+    if not boundary:
         return ()
 
     # Build a directed-edge adjacency restricted to boundary edges.
@@ -754,11 +754,8 @@ def _derive_boundary_segments(
     # share a vertex, e.g. where open-ocean meets land boundary in ADCIRC
     # meshes) don't silently overwrite each other.
     next_nodes: dict[int, list[int]] = {}
-    for u, vs in directed.items():
-        for v in vs:
-            key = (u, v) if u < v else (v, u)
-            if key in boundary_edges:
-                next_nodes.setdefault(u, []).append(v)
+    for u, v in boundary:
+        next_nodes.setdefault(u, []).append(v)
 
     def _pick_next(cur: int, prev: int | None, candidates: list[int]) -> int | None:
         """At junction nodes pick the successor that turns most left.
@@ -1245,6 +1242,69 @@ def _split_collinear(p: np.ndarray, t: np.ndarray, tol: float = 1e-9) -> np.ndar
     return t
 
 
+def _solve_fast(
+    rings, ring_nodes, n_verts, keep_points, sdf, fh, h0, bbox, *, line_nodes=None, line_chains=(),
+    seed=0, niter=None, dptol=None, ttol=None, initial_points=None, on_iter=None,
+):
+    """Mesh with :func:`admesh._accel.relax.relax`; return ``None`` if it cannot.
+
+    It gets the same seeds as the solver of the port: an even lattice, thinned by the
+    size field. The first ``n_verts`` ring nodes stay where they are, the others may slide
+    along the coast. ``ttol`` has no meaning here.
+    """
+    from scipy.spatial import cKDTree
+
+    from admesh._accel.relax import AVAILABLE, relax
+    from admesh._cdt import ring_segments
+    from admesh._stages import distmesh as _dm
+
+    if not AVAILABLE:
+        return None
+    pinned = ring_nodes
+    if len(keep_points):
+        pinned = np.vstack([pinned, keep_points[np.asarray(sdf(keep_points)).reshape(-1) <= 0.0]])
+    lines = None
+    if len(line_chains):
+        from admesh._lines import chain_segments, near_lines
+
+        pinned = np.vstack([pinned, line_nodes])
+    first = np.sort(np.unique(pinned, axis=0, return_index=True)[1])
+    pinned = pinned[first]
+    slides = (first >= n_verts) & (first < len(ring_nodes))
+    if len(line_chains):
+        ids = cKDTree(pinned).query(line_nodes)[1]
+        lines = chain_segments([ids[c] for c in line_chains])
+
+    if initial_points is None:
+        p = _dm._initial_distribution(bbox, h0)
+    else:
+        p = np.asarray(initial_points, dtype=np.float64).reshape(-1, 2)
+    away = -np.asarray(sdf(p), dtype=np.float64)
+    p, away = p[away > 0.05 * h0], away[away > 0.05 * h0]
+    size = np.full(len(p), h0) if fh is None else np.maximum(np.asarray(fh(p), dtype=np.float64), 0.1 * h0)
+    # Half the distance between two rows of the lattice, so that the density stays right.
+    ok = away > 0.43 * size
+    if initial_points is None and len(p):
+        ok &= np.random.default_rng(seed).random(len(p)) < (size.min() / size) ** 2
+    p, size = p[ok], size[ok]
+    if len(pinned) > len(ring_nodes) and len(p):
+        ok = cKDTree(pinned[len(ring_nodes):]).query(p)[0] > 0.6 * size
+        if len(line_chains):
+            ok &= near_lines(p, line_nodes, line_chains) > 0.43 * size
+        p = p[ok]
+    options = {} if dptol is None else {"tol": float(dptol), "rest": 1e-12}
+    if niter is not None:
+        options["sweeps"] = niter
+    try:
+        return relax(
+            p, pinned, ring_segments(pinned, rings), sdf,
+            None if fh is None else (lambda q: np.maximum(np.asarray(fh(q), dtype=np.float64), 0.1 * h0)),
+            lines=lines, slides=slides, on_sweep=on_iter, **options,
+        )
+    except ValueError:  # a segment that no edge can follow
+        return None
+
+
 def _fixed_boundary_postpass(
     nodes: np.ndarray,
     elements: np.ndarray,
@@ -1600,6 +1660,7 @@ def triangulate(
     background: str = "uniform",
     seed: int | None = None,
     max_iter: int | None = None,
+    solver: str = "classic",
     initial_points: "np.ndarray | None" = None,
     # Advisory default, NOT a binding invariant (#140):
     # (0.30, 0.60) is an MVP port-sanity smoke floor, caller-overridable. Mesh
@@ -1649,6 +1710,12 @@ def triangulate(
         Random seed for reproducibility.
     max_iter : int or None
         Maximum iterations for mesh generation.
+    solver : {'classic', 'fast'}
+        ``'classic'`` (default) is the distmesh loop of the MATLAB version.
+        ``'fast'`` starts from the same nodes, triangulates once and then moves
+        only the nodes that are not in place yet. It also repairs flat triangles
+        at the end. It needs Numba, ``boundary='fixed'`` and a domain with an
+        outline that does not cross itself; otherwise the classic solver runs.
     quality_gate : tuple[float, float] or None
         Smallest and mean quality that the mesh must reach; a lower value
         raises a ``ValueError``. Default: (0.30, 0.60). Pass None or
@@ -1768,6 +1835,8 @@ def triangulate(
             "triangulate: boundary='slide' is not implemented yet; "
             "use 'fixed' or 'free'"
         )
+    if solver not in ("classic", "fast"):
+        raise ValueError(f"triangulate: solver must be 'classic' or 'fast', got {solver!r}")
     if boundary not in ("fixed", "free"):
         raise ValueError(
             f"triangulate: boundary must be 'fixed' or 'free', got {boundary!r}"
@@ -2288,8 +2357,14 @@ def triangulate(
                 fixed_points=pfix,
             )
 
+    fast = None
+    if solver == "fast" and ring_nodes is not None and _crossing is None:
+        fast = _solve_fast(
+            _rings, ring_nodes, len(_verts), _keep, _sdf, fh, h0, port_domain.bbox,
+            line_nodes=_line_p, line_chains=_chains, **opts,
+        )
     try:
-        p, t = _solve(port_domain, h0, fh, opts)
+        p, t = _solve(port_domain, h0, fh, opts) if fast is None else fast
     except (ValueError, QhullError) as err:
         # QH6214: too few points, QH6154: all on one line, the others: none at all.
         codes = ("QH6214", "QH6154", "zero-size array", "no point lies inside the domain")
@@ -2302,11 +2377,12 @@ def triangulate(
     nodes = np.asarray(p, dtype=np.float64)
     elements = np.asarray(t, dtype=np.int64)
 
-    if ring_nodes is not None:
+    if ring_nodes is not None and fast is None:
         nodes, elements = _fixed_boundary_postpass(
             nodes, elements, ring_nodes, _sdf, fh, h0, _h_area, rings=_rings,
             keep_points=_keep, line_nodes=_line_p, line_chains=_chains,
         )
+    if ring_nodes is not None:
         if _crossing is not None:
             # Not an error: the mesh-derived outline of tests/fixtures/fort14/
             # adcirc_examples/wnat_test.14 crosses itself and is meshed today.

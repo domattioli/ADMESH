@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+
+- `triangulate(solver="fast")` starts from the same nodes as before, but triangulates once and
+  then moves only the nodes that are not in place yet. At the end it repairs flat triangles. The
+  default stays `solver="classic"`, with the same meshes as before.
+
 - Lines inside the mesh (#186): `Domain.from_polygon(outline, constraints=[line, ...])` makes channels, levees and other lines into mesh edges. `Mesh.constraints` lists their nodes. With an `h_min`, tight bends get smaller elements. See [Lines inside the mesh](docs/lines-inside-the-mesh.md).
 - Raw coastlines: `triangulate(simplify="auto")` fits the coast to the element size before meshing. Channels, spits and islands too small for an element are left out, straits between larger waters stay open, and the coast gets about one point per element.
 
