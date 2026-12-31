@@ -20,6 +20,8 @@ from collections.abc import Callable
 
 import numpy as np
 
+from admesh._accel.delaunay import _jit
+
 SizeFn = Callable[[np.ndarray], np.ndarray]
 
 
@@ -40,19 +42,39 @@ def _split(rings: list[np.ndarray], h: SizeFn, step: float) -> tuple[np.ndarray,
     return p, seg[seg[:, 0] != seg[:, 1]]
 
 
-def _conforming(p: np.ndarray, seg: np.ndarray, rounds: int = 12):
-    """Delaunay triangles that have the segments as edges; missing ones are halved."""
+def _triangles(p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Counterclockwise Delaunay triangles and, for each corner, the one across the opposite edge (or -1).
+
+    The order of the corners is kept as it is from here on. For a triangle that is flat up
+    to rounding the sign of its area says nothing, and turning it would break the outline.
+    """
+    from admesh._accel.delaunay import delaunay
+    from admesh._accel.relax import _neighbors
+
+    t = delaunay(p)
+    if t is not None:
+        return t, _neighbors(t, len(p)).astype(np.int64)
     from scipy.spatial import Delaunay
 
+    d = Delaunay(p)
+    return d.simplices.astype(np.int64), d.neighbors.astype(np.int64)
+
+
+def _conforming(p: np.ndarray, seg: np.ndarray, rounds: int = 12):
+    """Delaunay triangles that have the segments as edges; missing ones are halved.
+
+    The last result tells for each corner whether the opposite edge is a segment. It is
+    ``None`` when segments are still missing, as where the rings cross each other.
+    """
     for left in range(rounds, -1, -1):
-        d = Delaunay(p)
-        t = d.simplices.astype(np.int64)
+        t, near = _triangles(p)
         n = len(p)
-        e = np.sort(np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
-        s = np.sort(seg, axis=1)
-        gone = ~np.isin(s[:, 0] * n + s[:, 1], e[:, 0] * n + e[:, 1])
+        u, v = t[:, [1, 2, 0]], t[:, [2, 0, 1]]
+        e = np.minimum(u, v) * n + np.maximum(u, v)
+        s = seg.min(axis=1) * n + seg.max(axis=1)
+        gone = ~np.isin(s, e)
         if not gone.any() or not left:
-            return p, t, d.neighbors.astype(np.int64)
+            return p, t, near, None if gone.any() else np.isin(e, s)
         new = n + np.arange(gone.sum())
         a, b = seg[gone].T
         p = np.vstack([p, 0.5 * (p[a] + p[b])])
@@ -91,6 +113,7 @@ def _unpinch(t: np.ndarray, neighbors: np.ndarray, water: np.ndarray) -> np.ndar
             return water
         rows, k = np.nonzero((n[t] > 1) & water[:, None])
         fans: dict[int, list[int]] = {}
+        changed = False
         for v, row in zip(t[rows, k].tolist(), rows.tolist()):
             fans.setdefault(v, []).append(row)
         for fan in fans.values():
@@ -107,6 +130,9 @@ def _unpinch(t: np.ndarray, neighbors: np.ndarray, water: np.ndarray) -> np.ndar
                 groups.append(group)
             for g in sorted(groups, key=len)[:-1]:
                 water[g] = False
+                changed = True
+        if not changed:
+            return water
 
 
 def _outline(t: np.ndarray, neighbors: np.ndarray, water: np.ndarray) -> list[np.ndarray]:
@@ -129,72 +155,73 @@ def _area(r: np.ndarray) -> float:
     return 0.5 * float(x @ np.roll(y, -1) - y @ np.roll(x, -1))
 
 
-def _thin(rings: list[np.ndarray], h: SizeFn, short: float, tol: float, clear: float) -> list[np.ndarray]:
-    """Drop points of the rings, least important first, without making two parts of them meet."""
-    from scipy.spatial import cKDTree
+@_jit
+def _aside(r, u, v, i):
+    return (r[v, 0] - r[u, 0]) * (r[i, 1] - r[u, 1]) - (r[v, 1] - r[u, 1]) * (r[i, 0] - r[u, 0])
 
-    r = np.vstack(rings)
-    size = h(r)
+
+@_jit
+def _gap(r, u, v, i):
+    """Distance from point ``i`` to the edge from ``u`` to ``v``."""
+    dx, dy = r[v, 0] - r[u, 0], r[v, 1] - r[u, 1]
+    x, y = r[i, 0] - r[u, 0], r[i, 1] - r[u, 1]
+    w = min(max((x * dx + y * dy) / max(dx * dx + dy * dy, 1e-300), 0.0), 1.0)
+    return np.hypot(x - w * dx, y - w * dy)
+
+
+@_jit
+def _cost(r, size, a, i, b, short, tol):
+    ux, uy, vx, vy = r[i, 0] - r[a, 0], r[i, 1] - r[a, 1], r[b, 0] - r[i, 0], r[b, 1] - r[i, 1]
+    wx, wy = r[b, 0] - r[a, 0], r[b, 1] - r[a, 1]
+    la, lb, base = np.sqrt(ux * ux + uy * uy), np.sqrt(vx * vx + vy * vy), np.sqrt(wx * wx + wy * wy)
+    off = abs(ux * wy - uy * wx) / base if base > 0 and ux * vx + uy * vy > 0 else min(la, lb)
+    off /= size[i]
+    return off if off < tol or min(la, lb) < short * size[i] else np.inf
+
+
+@_jit
+def _blocked(r, size, alive, prev, nxt, i, clear, low, cell, shape, first, order):
+    """Would the edge that replaces point ``i`` pass another part of the coast closer than the old ones did?"""
+    a, b = prev[i], nxt[i]
+    mx, my = 0.5 * (r[a, 0] + r[b, 0]), 0.5 * (r[a, 1] + r[b, 1])
+    long = np.hypot(r[b, 0] - r[a, 0], r[b, 1] - r[a, 1])
+    reach = clear * size[i]
+    wide = 0.5 * long + max(reach, np.hypot(r[i, 0] - mx, r[i, 1] - my))
+    e = 1e-9 * size[i] ** 2  # points on a straight run of the coast are not in the way
+    x0, x1 = max(int((mx - wide - low[0]) / cell), 0), min(int((mx + wide - low[0]) / cell), shape[0] - 1)
+    y0, y1 = max(int((my - wide - low[1]) / cell), 0), min(int((my + wide - low[1]) / cell), shape[1] - 1)
+    for x in range(x0, x1 + 1):
+        for z in range(first[x * shape[1] + y0], first[x * shape[1] + y1 + 1]):
+            j = order[z]
+            if not alive[j] or j == i or j == a or j == b:
+                continue
+            if (r[j, 0] - mx) ** 2 + (r[j, 1] - my) ** 2 > wide * wide:
+                continue
+            s1, s2, s3 = _aside(r, a, i, j), _aside(r, i, b, j), _aside(r, b, a, j)
+            if (s1 > e and s2 > e and s3 > e) or (s1 < -e and s2 < -e and s3 < -e):
+                return True
+            if j == prev[a] or j == nxt[b] or long == 0:
+                continue
+            new = _gap(r, a, b, j)
+            if new < reach and new < min(_gap(r, a, i, j), _gap(r, i, b, j)):
+                return True
+    return False
+
+
+@_jit
+def _drop(r, size, prev, nxt, which, count, short, tol, clear, low, cell, shape, first, order):
     n = len(r)
-    start = np.cumsum([0] + [len(x) for x in rings])
-    prev, nxt = np.arange(n) - 1, np.arange(n) + 1
-    prev[start[:-1]], nxt[start[1:] - 1] = start[1:] - 1, start[:-1]
-    which = np.repeat(np.arange(len(rings)), np.diff(start))
-    count = np.diff(start)
-    alive, stamp = np.ones(n, dtype=bool), [0] * n
-    tree = cKDTree(r)
-    X, Y, H = r[:, 0].tolist(), r[:, 1].tolist(), size.tolist()
-
-    def cost(i: int) -> float:
-        a, b = prev[i], nxt[i]
-        ux, uy, vx, vy = X[i] - X[a], Y[i] - Y[a], X[b] - X[i], Y[b] - Y[i]
-        wx, wy = X[b] - X[a], Y[b] - Y[a]
-        la, lb, base = (ux * ux + uy * uy) ** 0.5, (vx * vx + vy * vy) ** 0.5, (wx * wx + wy * wy) ** 0.5
-        off = abs(ux * wy - uy * wx) / base if base > 0 and ux * vx + uy * vy > 0 else min(la, lb)
-        off /= H[i]
-        return off if off < tol or min(la, lb) < short * H[i] else np.inf
-
-    def blocked(i: int) -> bool:
-        """Would the new edge pass another part of the coast closer than the old one did?"""
-        a, b, c = r[prev[i]], r[i], r[nxt[i]]
-        base = c - a
-        long = float(np.hypot(*base))
-        reach = clear * size[i]
-        mid = 0.5 * (a + c)
-        near = np.array(tree.query_ball_point(mid, 0.5 * long + max(reach, float(np.hypot(*(b - mid))))), dtype=np.int64)
-        near = near[alive[near]]
-        near = near[(near != i) & (near != prev[i]) & (near != nxt[i])]
-        if not len(near):
-            return False
-        q = r[near]
-
-        def side(u, v):
-            return (v[0] - u[0]) * (q[:, 1] - u[1]) - (v[1] - u[1]) * (q[:, 0] - u[0])
-
-        s1, s2, s3 = side(a, b), side(b, c), side(c, a)
-        e = 1e-9 * size[i] ** 2  # points on a straight run of the coast are not in the way
-        if (((s1 > e) & (s2 > e) & (s3 > e)) | ((s1 < -e) & (s2 < -e) & (s3 < -e))).any():
-            return True
-        far = near[(near != prev[prev[i]]) & (near != nxt[nxt[i]])]
-        if not len(far) or long == 0:
-            return False
-        q = r[far]
-
-        def gap(u, v):
-            d = v - u
-            w = np.clip((q - u) @ d / max(d @ d, 1e-300), 0.0, 1.0)
-            return np.hypot(*(q - u - w[:, None] * d).T)
-
-        new = gap(a, c)
-        return bool(((new < reach) & (new < np.minimum(gap(a, b), gap(b, c)))).any())
-
-    heap = [(cost(i), i, 0) for i in range(n)]
+    alive = np.ones(n, dtype=np.bool_)
+    stamp = np.zeros(n, dtype=np.int64)
+    heap = [(_cost(r, size, prev[i], i, nxt[i], short, tol), i, 0) for i in range(n)]
     heapq.heapify(heap)
     while heap:
         c, i, s = heapq.heappop(heap)
         if c == np.inf:
             break
-        if not alive[i] or s != stamp[i] or count[which[i]] <= 3 or blocked(i):
+        if not alive[i] or s != stamp[i] or count[which[i]] <= 3:
+            continue
+        if _blocked(r, size, alive, prev, nxt, i, clear, low, cell, shape, first, order):
             continue
         alive[i] = False
         count[which[i]] -= 1
@@ -202,7 +229,28 @@ def _thin(rings: list[np.ndarray], h: SizeFn, short: float, tol: float, clear: f
         nxt[a], prev[b] = b, a
         for j in {a, b, prev[a], nxt[b]}:
             stamp[j] += 1
-            heapq.heappush(heap, (cost(j), int(j), stamp[j]))
+            heapq.heappush(heap, (_cost(r, size, prev[j], j, nxt[j], short, tol), j, stamp[j]))
+    return alive
+
+
+def _thin(rings: list[np.ndarray], h: SizeFn, short: float, tol: float, clear: float) -> list[np.ndarray]:
+    """Drop points of the rings, least important first, without making two parts of them meet."""
+    r = np.vstack(rings)
+    size = np.asarray(h(r), dtype=np.float64)
+    n = len(r)
+    count = np.array([len(x) for x in rings], dtype=np.int64)
+    start = np.concatenate([[0], np.cumsum(count)])
+    prev, nxt = np.arange(n) - 1, np.arange(n) + 1
+    prev[start[:-1]], nxt[start[1:] - 1] = start[1:] - 1, start[:-1]
+    which = np.repeat(np.arange(len(rings)), count)
+    # The points by square cell, to find those near an edge.
+    low = r.min(axis=0)
+    cell = max(float(np.median(size)), float((r.max(axis=0) - low).max()) / 2000.0)
+    at = ((r - low) / cell).astype(np.int64)
+    shape = at.max(axis=0) + 1
+    key = at[:, 0] * shape[1] + at[:, 1]
+    first = np.concatenate([[0], np.cumsum(np.bincount(key, minlength=int(shape.prod())))])
+    alive = _drop(r, size, prev, nxt, which, count, short, tol, clear, low, cell, shape, first, np.argsort(key, kind="stable"))
     return [x[alive[a:b]] for x, a, b in zip(rings, start[:-1], start[1:])]
 
 
@@ -296,16 +344,19 @@ class _Cells:
         low, high = p.min(axis=0), p.max(axis=0)
         pad = high - low
         box = np.array([low - pad, [high[0] + pad[0], low[1] - pad[1]], high + pad, [low[0] - pad[0], high[1] + pad[1]]])
-        p, t, near = _conforming(np.vstack([p, box]), seg)
+        p, t, near, shore = _conforming(np.vstack([p, box]), seg)
         self.p = p
         a, b = p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]
         area = 0.5 * (a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
-        turn = area < 0
-        t[turn], near[turn] = t[turn][:, ::-1], near[turn][:, ::-1]
         self.t, self.near, self.area = t, near, np.abs(area)
         self.mid = p[t].mean(axis=1)
         self.size = h(self.mid)
-        self.water = fast_sdf(rings)(self.mid) < 0
+        # Water or land is the same for all triangles between the same stretches of coast.
+        which = np.arange(len(t)) if shore is None else _parts(np.where(shore, -1, near), np.ones(len(t), dtype=bool))
+        largest = np.zeros(which.max() + 1, dtype=np.int64)
+        order = np.argsort(self.area, kind="stable")  # the last write is the largest
+        largest[which[order]] = order
+        self.water = (fast_sdf(rings)(self.mid[largest]) < 0)[which]
         self.disc = _circumcircle(p, t)[1] / self.size  # of the empty circle through the corners
 
     def room(self, side: np.ndarray, narrow: float) -> np.ndarray:
