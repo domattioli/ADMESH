@@ -127,3 +127,11 @@ def test_classic_runs_where_fast_cannot(monkeypatch):
 def test_unknown_solver():
     with pytest.raises(ValueError, match="solver must be"):
         admesh.triangulate(admesh.Domain.from_polygon([SQUARE]), h_max=0.2, solver="quick")
+
+
+def test_blunt_corner_gets_an_edge_into_the_water():
+    """A corner of 101 degrees cut off by one triangle would be the worst of the mesh."""
+    ring = np.array([(-1, -1), (1, -1), (1, 1), (-1, 1), (-1.4, 0)], dtype=float)
+    m = _run([ring], 0.05)
+    _check(m, [ring])
+    assert mesh_quality(m.nodes, m.elements)[0] > 0.75

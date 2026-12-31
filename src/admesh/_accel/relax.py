@@ -12,7 +12,7 @@ edges, and the triangles outside are removed. From then on
 
 A node is pushed away by the neighbors that are closer than the size field asks for, as
 in distmesh. After that :func:`_polish` works on the triangles that are still flat: it flips
-edges and moves nodes so that the worst triangle gets better.
+edges, moves nodes and removes some, so that the worst triangle gets better.
 """
 from __future__ import annotations
 
@@ -138,11 +138,11 @@ def _regions(p, t, nb, held):
 
 
 @_jit
-def _try_flip(p, h, t, nb, held, one, i, k, shape):
+def _try_flip(p, h, t, nb, held, one, i, k, mode):
     """Flip the edge opposite corner ``k`` of triangle ``i`` if that helps.
 
-    Without ``shape`` it helps when the Delaunay property is lost, with it when the
-    worse of the two triangles gets better.
+    ``mode`` 0: when the Delaunay property is lost; 1: when the worse of the two triangles
+    gets better; 2: whenever both new triangles are the right way round.
     """
     j = nb[i, k]
     if j < 0 or held[i, k]:
@@ -152,9 +152,12 @@ def _try_flip(p, h, t, nb, held, one, i, k, shape):
     while nb[j, q] != i:
         q += 1
     d = t[j, q]
-    if shape:
+    if mode == 1:
         old = min(_quality(p, h, a, u, v), _quality(p, h, d, v, u))
         if min(_quality(p, h, a, u, d), _quality(p, h, a, d, v)) <= old + 1e-6:
+            return False
+    elif mode == 2:
+        if _twice_area(p, a, u, d) <= 0.0 or _twice_area(p, a, d, v) <= 0.0:
             return False
     else:
         # The angles opposite the edge add up to more than 180 degrees (sin < 0).
@@ -283,7 +286,7 @@ def _sweep(p, t, nb, held, one, fixed, awake, h, tol, pull):
                 if t[i, k] != v and not asleep[v]:
                     awake[t[i, k]] = True
             for k in range(3):
-                if _try_flip(p, h, t, nb, held, one, i, k, False):
+                if _try_flip(p, h, t, nb, held, one, i, k, 0):
                     break
     for v in range(n):
         if asleep[v]:
@@ -328,16 +331,101 @@ def _along(p, t, nb, held, fan, m, v):
 
 
 @_jit
+def _place(p, h, t, nb, held, fan, m, v, slide):
+    """Move ``v`` to the best place nearby for the ``m`` triangles in ``fan``; return how far it went."""
+    side = np.sqrt(0.5)
+    ways = ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (side, side), (side, -side), (-side, side), (-side, -side))
+    x0, y0 = p[v]
+    if slide:
+        ax, ay, bx, by = _along(p, t, nb, held, fan, m, v)
+        ab = np.sqrt((bx - ax) ** 2 + (by - ay) ** 2)
+        if ab == 0.0 or abs((x0 - ax) * (by - ay) - (y0 - ay) * (bx - ax)) > 1e-9 * ab * ab:
+            return 0.0
+        wx, wy = (bx - ax) / ab, (by - ay) / ab
+        ways = ((wx, wy), (-wx, -wy), (wx, wy), (-wx, -wy), (wx, wy), (-wx, -wy), (wx, wy), (-wx, -wy))
+    length = cx = cy = 0.0
+    for s in range(m):
+        for c in range(3):
+            o = t[fan[s], c]
+            if o != v:
+                length += np.sqrt((p[o, 0] - x0) ** 2 + (p[o, 1] - y0) ** 2)
+                cx += p[o, 0]
+                cy += p[o, 1]
+    length, cx, cy = length / (2 * m), cx / (2 * m), cy / (2 * m)
+    best, bx, by = _fan_score(p, h, t, fan, m), x0, y0
+    if not slide:
+        p[v, 0], p[v, 1] = cx, cy
+        now = _fan_score(p, h, t, fan, m)
+        if now > best:
+            best, bx, by = now, cx, cy
+    reach = 0.16 * length
+    while reach > 0.004 * length:
+        x, y = bx, by
+        better = False
+        for wx, wy in ways:
+            p[v, 0], p[v, 1] = x + reach * wx, y + reach * wy
+            now = _fan_score(p, h, t, fan, m)
+            if now > best + 1e-9:
+                best, bx, by, better = now, p[v, 0], p[v, 1], True
+        if not better:
+            reach *= 0.5
+    p[v, 0], p[v, 1] = bx, by
+    return (abs(bx - x0) + abs(by - y0)) / length
+
+
+@_jit
+def _flip_and_place(p, h, t, nb, held, one, fixed, i, fan):
+    """Flip an edge of triangle ``i`` and move the node across it, if both together help."""
+    for k in range(3):
+        j = nb[i, k]
+        if j < 0 or held[i, k]:
+            continue
+        q = 0
+        while nb[j, q] != i:
+            q += 1
+        d = t[j, q]
+        if fixed[d]:
+            continue
+        m = _fan(t, nb, d, one[d], fan)
+        if m < 3:
+            continue
+        old = min(_quality(p, h, t[i, 0], t[i, 1], t[i, 2]), _fan_low(p, h, t, fan, m))
+        if not _try_flip(p, h, t, nb, held, one, i, k, 2):
+            continue
+        x, y = p[d]
+        m = _fan(t, nb, d, one[d], fan)
+        if m > 0:
+            _place(p, h, t, nb, held, fan, m, d, False)
+            if _fan_low(p, h, t, fan, m) > old + 0.01:
+                return m
+        p[d, 0], p[d, 1] = x, y
+        # Back: the new edge lies opposite the corner of ``i`` whose neighbor is ``j``.
+        q = 0
+        while nb[i, q] != j:
+            q += 1
+        _try_flip(p, h, t, nb, held, one, i, q, 2)
+        return 0
+    return 0
+
+
+@_jit
+def _fan_low(p, h, t, fan, m):
+    low = 1.0
+    for s in range(m):
+        low = min(low, _quality(p, h, t[fan[s], 0], t[fan[s], 1], t[fan[s], 2]))
+    return low
+
+
+@_jit
 def _polish(p, h, t, nb, held, one, fixed, slides, goal, rounds):
     """Improve the triangles below quality ``goal`` with flips and small moves of their nodes.
 
     A node in ``slides`` moves along the coast, if that is straight there.
     """
     fan = np.empty(64, dtype=np.int64)
-    side = np.sqrt(0.5)
-    round_about = ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (side, side), (side, -side), (-side, side), (-side, -side))
     last = np.full(len(p), -1, dtype=np.int32)
     todo = np.empty(len(t), dtype=np.int32)
+    new = np.empty(len(t), dtype=np.int32)
     count = 0
     for i in range(len(t)):
         if _quality(p, h, t[i, 0], t[i, 1], t[i, 2]) < goal:
@@ -345,23 +433,18 @@ def _polish(p, h, t, nb, held, one, fixed, slides, goal, rounds):
             count += 1
     listed = np.zeros(len(t), dtype=np.bool_)
     for r in range(rounds):
-        changed = 0
-        listed[:] = False
-        new = np.empty(len(t), dtype=np.int32)
-        fresh = 0
+        changed = fresh = 0
         for z in range(count):
             i = todo[z]
             if _quality(p, h, t[i, 0], t[i, 1], t[i, 2]) >= goal:
                 continue
+            before = changed
             for k in range(3):
                 j = nb[i, k]
-                if _try_flip(p, h, t, nb, held, one, i, k, True):
+                if _try_flip(p, h, t, nb, held, one, i, k, 1):
                     changed += 1
-                    for w in (i, j):
-                        if not listed[w]:
-                            listed[w] = True
-                            new[fresh] = w
-                            fresh += 1
+                    fan[0], fan[1] = i, j
+                    fresh = _enlist(fan, 2, listed, new, fresh)
                     break
             for k in range(3):
                 v = t[i, k]
@@ -371,59 +454,106 @@ def _polish(p, h, t, nb, held, one, fixed, slides, goal, rounds):
                 m = _fan(t, nb, v, one[v], fan)
                 if m < 0 or m < 3 and not slides[v]:
                     continue
-                x0, y0 = p[v]
-                ways = round_about
-                if slides[v]:
-                    ax, ay, bx, by = _along(p, t, nb, held, fan, m, v)
-                    ab = np.sqrt((bx - ax) ** 2 + (by - ay) ** 2)
-                    if ab == 0.0 or abs((x0 - ax) * (by - ay) - (y0 - ay) * (bx - ax)) > 1e-9 * ab * ab:
-                        continue
-                    wx, wy = (bx - ax) / ab, (by - ay) / ab
-                    ways = ((wx, wy), (-wx, -wy), (wx, wy), (-wx, -wy), (wx, wy), (-wx, -wy), (wx, wy), (-wx, -wy))
-                length = cx = cy = 0.0
-                for s in range(m):
-                    for c in range(3):
-                        o = t[fan[s], c]
-                        if o != v:
-                            length += np.sqrt((p[o, 0] - x0) ** 2 + (p[o, 1] - y0) ** 2)
-                            cx += p[o, 0]
-                            cy += p[o, 1]
-                length, cx, cy = length / (2 * m), cx / (2 * m), cy / (2 * m)
-                best, bx, by = _fan_score(p, h, t, fan, m), x0, y0
-                if not slides[v]:
-                    p[v, 0], p[v, 1] = cx, cy
-                    now = _fan_score(p, h, t, fan, m)
-                    if now > best:
-                        best, bx, by = now, cx, cy
-                reach = 0.16 * length
-                while reach > 0.004 * length:
-                    x, y = bx, by
-                    better = False
-                    for wx, wy in ways:
-                        p[v, 0], p[v, 1] = x + reach * wx, y + reach * wy
-                        now = _fan_score(p, h, t, fan, m)
-                        if now > best + 1e-9:
-                            best, bx, by, better = now, p[v, 0], p[v, 1], True
-                    if not better:
-                        reach *= 0.5
-                p[v, 0], p[v, 1] = bx, by
-                if abs(bx - x0) + abs(by - y0) > 1e-3 * length:
+                if _place(p, h, t, nb, held, fan, m, v, slides[v]) > 1e-3:
                     changed += 1
-                    for s in range(m):
-                        w = fan[s]
-                        if not listed[w]:
-                            listed[w] = True
-                            new[fresh] = w
-                            fresh += 1
-        # Triangles that did not change keep their place on the list only if a neighbor did.
+                    fresh = _enlist(fan, m, listed, new, fresh)
+            if changed == before:
+                m = _flip_and_place(p, h, t, nb, held, one, fixed, i, fan)
+                if m:
+                    changed += 1
+                    fresh = _enlist(fan, m, listed, new, fresh)
+        # Only triangles that changed are looked at again.
         count = 0
         for z in range(fresh):
             i = new[z]
+            listed[i] = False
             if _quality(p, h, t[i, 0], t[i, 1], t[i, 2]) < goal:
                 todo[count] = i
                 count += 1
         if not changed or not count:
             break
+
+
+@_jit
+def _enlist(fan, m, listed, new, fresh):
+    for s in range(m):
+        if not listed[fan[s]]:
+            listed[fan[s]] = True
+            new[fresh] = fan[s]
+            fresh += 1
+    return fresh
+
+
+@_jit
+def _remove(p, h, t, nb, held, one, fixed, goal):
+    """Remove free nodes where that improves the worst triangle around them.
+
+    The triangles of the node go to one of its neighbors. Returns which triangles are left.
+    """
+    fan = np.empty(64, dtype=np.int64)
+    alive = np.ones(len(t), dtype=np.bool_)
+    for first in range(len(t)):
+        if not alive[first] or _quality(p, h, t[first, 0], t[first, 1], t[first, 2]) >= goal:
+            continue
+        best, bv, bu = 0.0, -1, -1
+        for c in range(3):
+            v = t[first, c]
+            if fixed[v]:
+                continue
+            m = _fan(t, nb, v, one[v], fan)
+            if m < 4:
+                continue
+            now = 1.0
+            for s in range(m):
+                now = min(now, _quality(p, h, t[fan[s], 0], t[fan[s], 1], t[fan[s], 2]))
+            for z in range(m):
+                k = 0
+                while t[fan[z], k] != v:
+                    k += 1
+                u = t[fan[z], (k + 1) % 3]
+                low = 1.0
+                for s in range(m):
+                    a, b, d = t[fan[s], 0], t[fan[s], 1], t[fan[s], 2]
+                    if a == u or b == u or d == u:
+                        continue
+                    a, b, d = u if a == v else a, u if b == v else b, u if d == v else d
+                    low = min(low, _quality(p, h, a, b, d))
+                    if low - now <= best:
+                        break
+                if low - now > best:
+                    best, bv, bu = low - now, v, u
+        if best <= 0.02:
+            continue
+        v, u = bv, bu
+        m = _fan(t, nb, v, one[v], fan)
+        for s in range(m):
+            i = fan[s]
+            ku = kv = -1
+            for k in range(3):
+                if t[i, k] == u:
+                    ku = k
+                if t[i, k] == v:
+                    kv = k
+            if ku < 0:
+                continue
+            # (u, v, w) goes: join the triangles across v-w and u-w.
+            w = t[i, 3 - ku - kv]
+            inner, outer = nb[i, ku], nb[i, kv]
+            for k in range(3):
+                if nb[inner, k] == i:
+                    nb[inner, k] = outer
+                    held[inner, k] = held[i, kv]
+                if outer >= 0 and nb[outer, k] == i:
+                    nb[outer, k] = inner
+            alive[i] = False
+            one[w] = one[u] = inner
+        for s in range(m):
+            if alive[fan[s]]:
+                for k in range(3):
+                    if t[fan[s], k] == v:
+                        t[fan[s], k] = u
+        one[v] = -1
+    return alive
 
 
 def relax(free, pinned, segments, inside, size, *, lines=None, slides=None, tol=2e-3, rest=0.01, sweeps=200, goal=0.9, on_sweep=None):
@@ -509,7 +639,14 @@ def relax(free, pinned, segments, inside, size, *, lines=None, slides=None, tol=
     along = np.zeros(n, dtype=np.bool_)
     if slides is not None:
         along[:k] = slides
-    _polish(p, h, t, nb, held, one, fixed, along, goal, 30)
+    for _ in range(3):
+        _polish(p, h, t, nb, held, one, fixed, along, goal, 30)
+        alive = _remove(p, h, t, nb, held, one, fixed, goal)
+        if alive.all():
+            break
+        new = np.append(np.cumsum(alive) - 1, -1).astype(np.int32)  # the last is for "no neighbor"
+        t, nb, held = t[alive], new[nb[alive]], held[alive]
+        one = np.where(one >= 0, new[one], -1).astype(np.int32)
     used = one >= 0
     if used.all():
         return p, t
