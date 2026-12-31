@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Lines inside the mesh (#186): `Domain.from_polygon(outline, constraints=[line, ...])` makes channels, levees and other lines into mesh edges. `Mesh.constraints` lists their nodes. With an `h_min`, tight bends get smaller elements. See [Lines inside the mesh](docs/lines-inside-the-mesh.md).
-- Raw coastlines: `triangulate(simplify="auto")` fits the coast to the element size before meshing. Channels, spits and islands too small for an element are left out, straits between larger waters stay open, and the coast gets about one point per element.
+- Raw coastlines: `triangulate(simplify="auto")` fits the coast to the element size before meshing. Without `simplify`, `triangulate` does this by itself, with a warning, when at least half of the edges of the outline are shorter than a quarter of an element, or when the mesh would fail `quality_gate` without it. `simplify=False` keeps every point. Channels, spits and islands too small for an element are left out, straits between larger waters stay open, and the coast gets about one point per element.
 
 ### Changed
 - **New mesh generator.** `triangulate` now triangulates once and then moves only the nodes that are not in place yet. At the end it repairs flat triangles and corners. Meshes differ from those of 1.3.0. In the evals in `benchmarks/evals`, a mesh of 1.15 million nodes takes about 6 seconds instead of 296. For the generator of 1.3.0, pass `solver="classic"`. That one also still runs without Numba, with `boundary="free"`, and where the outline crosses itself.

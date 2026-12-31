@@ -60,9 +60,12 @@ def test_fixed_simplify_dense_square():
 
 
 def test_warning_dense_vs_coarse():
+    few_close = np.array([[0, 0], [0.5, 0], [0.51, 0], [1, 0], [1, 1], [0, 1.0]])
+    call = dict(h_max=0.1, seed=0, boundary="fixed", quality_gate=(0, 0), channel_refine=False)
     with pytest.warns(UserWarning, match="Pass simplify="):
-        admesh.triangulate(_dom(_dense_square()), h_max=0.1, seed=0,
-                           boundary="fixed", quality_gate=(0, 0), channel_refine=False)
+        admesh.triangulate(_dom(few_close), **call)
+    with pytest.warns(UserWarning, match="more detail than the elements can follow"):
+        admesh.triangulate(_dom(_dense_square()), **call)
     coarse = np.array([[0, 0], [1, 0], [1, 1], [0, 1.0]])
     with warnings.catch_warnings():
         warnings.simplefilter("error")

@@ -1705,7 +1705,7 @@ def triangulate(
     on_iter: Callable[[int, np.ndarray, np.ndarray], None] | None = None,
     boundary: str = "fixed",
     channel_refine: bool | None = None,
-    simplify: float | str | None = None,
+    simplify: float | str | bool | None = None,
     gradation: float | None = None,
     balance_valence: bool = False,
 ) -> Mesh:
@@ -1777,7 +1777,7 @@ def triangulate(
         Optional callback called once per DistMesh iteration with the
         iteration index (int), the current node positions (N, 2), and the
         current triangles (M, 3). Default None. It does not change the mesh.
-    simplify : float, "auto" or None
+    simplify : float, "auto", False or None
         Only used with ``boundary='fixed'`` (ignored with a warning
         otherwise).  Tolerance, in coordinate units (> 0), for thinning dense
         input boundary vertices before they are pinned: each ring gets
@@ -1790,8 +1790,12 @@ def triangulate(
         straits between larger waters are widened to one element, and the
         coast is thinned to about one point per element. Use it for a raw
         coastline. It does not work with ``Domain.constraints``.
-        Default None keeps every vertex and warns when the
-        shortest ring edge is under ``0.25 h``.
+        Default None does that by itself, with a warning, when at least half of
+        the edges are shorter than a quarter of an element, or when the mesh
+        would fail ``quality_gate`` without it. That does not happen with
+        ``initial_points``, ``Domain.constraints`` or declared ``bc_segments``.
+        Otherwise it warns when the shortest ring edge is under ``0.25 h``.
+        ``False`` keeps every vertex, without a warning.
     channel_refine : bool or None
         Build a channel-aware size field (a medial-axis term, then a gradient
         limit of 0.2) so narrow channels get interior nodes. With
@@ -1851,10 +1855,13 @@ def triangulate(
         If a registry mesh name is given and registry access fails (no token,
         invalid token, unknown name, API unavailable).
     """
-    if simplify is not None:
+    _call = dict(locals())
+    if simplify is not None and simplify is not False:
         if isinstance(simplify, str):
             if simplify != "auto":
-                raise ValueError(f"triangulate: simplify must be a number > 0, 'auto' or None, got {simplify!r}")
+                raise ValueError(
+                    f"triangulate: simplify must be a number > 0, 'auto', False or None, got {simplify!r}"
+                )
         elif not simplify > 0:
             raise ValueError(f"triangulate: simplify must be > 0, got {simplify!r}")
         if boundary != "fixed":
@@ -1908,6 +1915,27 @@ def triangulate(
 
     if not isinstance(domain, (_PortDomain, Domain)):
         domain = _load_domain_from_source(domain)
+
+    # A raw coast is fitted to the element size, unless nodes were chosen for this outline.
+    _may_fit = simplify is None and initial_points is None and not (
+        getattr(domain, "constraints", None)
+        or (getattr(domain, "bc_segments", None) and not isinstance(domain.bc_segments, _SourceMeshSegments))
+    )
+    _keep_all = simplify is False
+    if _keep_all:
+        simplify = None
+
+    def _fitted(why):
+        mesh = triangulate(**{**_call, "simplify": "auto"})
+        warnings.warn(
+            f"triangulate: the outline has more detail than the elements can follow: {why}. "
+            "It was fitted to the element size, as with simplify='auto', so small channels, spits "
+            "and islands can be missing. Use smaller elements to keep more of it, or "
+            "simplify=False to keep every point.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return mesh
 
     # Evaluated on the finished mesh, in the coordinates of the caller.
     elevation = domain.bathymetry if isinstance(domain, Domain) else None
@@ -2259,15 +2287,16 @@ def triangulate(
             np.asarray(r, dtype=np.float64)
             for r in (getattr(domain, "holes", None) or ())
         ]
+
+        def _coast_size(q):
+            return np.full(len(q), h0) if fh is None else np.maximum(np.asarray(fh(q), dtype=np.float64), 0.1 * h0)
+
         if simplify == "auto":
             from admesh._coast import fit_coast
             from admesh._fast_sdf import fast_sdf
 
             if _lines:
                 raise ValueError("triangulate: simplify='auto' does not work with Domain.constraints yet")
-
-            def _coast_size(q):
-                return np.full(len(q), h0) if fh is None else np.maximum(np.asarray(fh(q), dtype=np.float64), 0.1 * h0)
 
             _rings = fit_coast(_rings, _coast_size)
             if not _rings:
@@ -2307,14 +2336,23 @@ def triangulate(
                 _sdf = fast_sdf(_new)
             _rings = _new
         else:
-            _min_e = np.inf
+            _min_e, _n_edges, _n_short = np.inf, 0, 0
             for _r in _rings:
                 _rr = np.asarray(_r, dtype=np.float64).reshape(-1, 2)
-                _e = np.linalg.norm(np.roll(_rr, -1, axis=0) - _rr, axis=1)
-                _e = _e[_e > 1e-14]
+                _next = np.roll(_rr, -1, axis=0)
+                _e = np.linalg.norm(_next - _rr, axis=1)
+                _real = _e > 1e-14
+                _e = _e[_real]
                 if _e.size:
                     _min_e = min(_min_e, float(_e.min()))
-            if _min_e < 0.25 * h0:
+                    if _may_fit:
+                        _n_edges += len(_e)
+                        _n_short += int((_e < 0.25 * _coast_size(0.5 * (_rr + _next)[_real])).sum())
+            if _may_fit and _n_edges >= 20 and _n_short >= 0.5 * _n_edges:
+                return _fitted(
+                    f"{_n_short:,} of its {_n_edges:,} edges are shorter than a quarter of an element"
+                )
+            if _min_e < 0.25 * h0 and not _keep_all:
                 warnings.warn(
                     f"triangulate(boundary='fixed'): input boundary has edges "
                     f"down to {_min_e:.3g}, much shorter than h={h0:.3g}; "
@@ -2472,6 +2510,11 @@ def triangulate(
 
     min_q, mean_q, q_per = mesh_quality(nodes, elements)
     if min_q < gate_min:
+        if _may_fit and ring_nodes is not None:
+            try:
+                return _fitted(f"without that the worst triangle has quality {min_q:.3f}")
+            except ValueError:
+                pass  # the outline is not what is wrong
         raise ValueError(
             f"triangulate: min_q {min_q:.3f} < quality_gate[0] {gate_min:.2f}"
         )
