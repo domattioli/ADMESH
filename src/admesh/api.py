@@ -1612,7 +1612,7 @@ def triangulate(
     on_iter: Callable[[int, np.ndarray, np.ndarray], None] | None = None,
     boundary: str = "fixed",
     channel_refine: bool | None = None,
-    simplify: float | None = None,
+    simplify: float | str | None = None,
     gradation: float | None = None,
     balance_valence: bool = False,
 ) -> Mesh:
@@ -1677,7 +1677,7 @@ def triangulate(
         Optional callback called once per DistMesh iteration with the
         iteration index (int), the current node positions (N, 2), and the
         current triangles (M, 3). Default None. It does not change the mesh.
-    simplify : float or None
+    simplify : float, "auto" or None
         Only used with ``boundary='fixed'`` (ignored with a warning
         otherwise).  Tolerance, in coordinate units (> 0), for thinning dense
         input boundary vertices before they are pinned: each ring gets
@@ -1685,7 +1685,12 @@ def triangulate(
         than the tolerance to the previous kept vertex are dropped.  Kept
         vertices are a subset of the input.  Holes that collapse below 3
         vertices are dropped with a warning; a collapsed outer ring raises
-        ``ValueError``.  Default None keeps every vertex and warns when the
+        ``ValueError``.  ``"auto"`` fits the coast to the element size instead:
+        channels, spits and islands too small for an element are left out,
+        straits between larger waters are widened to one element, and the
+        coast is thinned to about one point per element. Use it for a raw
+        coastline. It does not work with ``Domain.constraints``.
+        Default None keeps every vertex and warns when the
         shortest ring edge is under ``0.25 h``.
     channel_refine : bool or None
         Build a channel-aware size field (a medial-axis term, then a gradient
@@ -1747,7 +1752,10 @@ def triangulate(
         invalid token, unknown name, API unavailable).
     """
     if simplify is not None:
-        if not simplify > 0:
+        if isinstance(simplify, str):
+            if simplify != "auto":
+                raise ValueError(f"triangulate: simplify must be a number > 0, 'auto' or None, got {simplify!r}")
+        elif not simplify > 0:
             raise ValueError(f"triangulate: simplify must be > 0, got {simplify!r}")
         if boundary != "fixed":
             warnings.warn(
@@ -2149,7 +2157,21 @@ def triangulate(
             np.asarray(r, dtype=np.float64)
             for r in (getattr(domain, "holes", None) or ())
         ]
-        if simplify is not None:
+        if simplify == "auto":
+            from admesh._coast import fit_coast
+            from admesh._fast_sdf import fast_sdf
+
+            if _lines:
+                raise ValueError("triangulate: simplify='auto' does not work with Domain.constraints yet")
+
+            def _coast_size(q):
+                return np.full(len(q), h0) if fh is None else np.maximum(np.asarray(fh(q), dtype=np.float64), 0.1 * h0)
+
+            _rings = fit_coast(_rings, _coast_size)
+            if not _rings:
+                raise _too_coarse(h0, initial_points is not None)
+            _sdf = fast_sdf(_rings)
+        elif simplify is not None:
             from admesh._fast_sdf import fast_sdf, polygon_of
 
             _new = []
@@ -2195,7 +2217,7 @@ def triangulate(
                     f"triangulate(boundary='fixed'): input boundary has edges "
                     f"down to {_min_e:.3g}, much shorter than h={h0:.3g}; "
                     "pinned close vertices make slivers. Pass "
-                    "simplify=<tolerance> to thin them.",
+                    "simplify='auto' to fit the coast to the element size.",
                     UserWarning,
                     stacklevel=2,
                 )
@@ -2300,7 +2322,7 @@ def triangulate(
             )
 
     if not len(elements):
-        raise _too_coarse(h0, initial_points is not None, thinned=simplify is not None)
+        raise _too_coarse(h0, initial_points is not None, thinned=simplify not in (None, 'auto'))
     if ring_nodes is None:
         _warn_free_boundary(nodes, elements, _sdf, port_domain.bbox, _origin, domain_pts is not None)
     if balance_valence:

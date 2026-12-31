@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - Lines inside the mesh (#186): `Domain.from_polygon(outline, constraints=[line, ...])` makes channels, levees and other lines into mesh edges. `Mesh.constraints` lists their nodes. With an `h_min`, tight bends get smaller elements. See [Lines inside the mesh](docs/lines-inside-the-mesh.md).
+- Raw coastlines: `triangulate(simplify="auto")` fits the coast to the element size before meshing. Channels, spits and islands too small for an element are left out, straits between larger waters stay open, and the coast gets about one point per element.
 
 ### Changed
 - `triangulate` is faster on meshes of 2,000 points and more, because it now has its own Delaunay triangulation for the solver loop (#216). On the Western North Atlantic test domain with `boundary="fixed"`, the time fell from 6.7 to 3.5 seconds for 5,000 nodes, from 136 to 35 seconds for 98,000, and from 21 to 7 minutes for a million. The first large mesh after an installation takes about 6 seconds more, once, to compile.
