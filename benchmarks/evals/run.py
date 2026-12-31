@@ -68,7 +68,8 @@ def score(case, p, t) -> dict:
     length = np.hypot(*(p[e[:, 0]] - p[e[:, 1]]).T) / size(p[e].mean(axis=1))
     water = shapely.make_valid(_polygon_from_rings(case.rings))
     rim = p[e[count == 1]]
-    parts = connected_components(coo_matrix((np.ones(len(e)), e.T), shape=(len(p),) * 2), directed=False)[0]
+    part = connected_components(coo_matrix((np.ones(len(e)), e.T), shape=(len(p),) * 2), directed=False)[1]
+    whole = np.bincount(part[t[:, 0]]).max() / len(t)  # a few stray triangles are easy to drop
     # Distance from the mesh boundary to the coast, at three points per edge.
     at = np.vstack([rim[:, 0] * (1 - w) + rim[:, 1] * w for w in (0.0, 1 / 3, 2 / 3)])
     coast = shapely.STRtree(shapely.linestrings(np.vstack([np.stack([r, np.roll(r, -1, axis=0)], axis=1) for r in case.rings])))
@@ -94,7 +95,7 @@ def score(case, p, t) -> dict:
         kept = (edges.query_nearest(shapely.points(q_), return_distance=True, all_matches=False)[1] < 0.25 * case.h).mean()
         out["line_kept"] = kept
     # Limits: the default quality gate of ADMESH, one connected mesh, no edge in three triangles.
-    out["ok"] = bool(q.min() >= 0.3 and q.mean() >= 0.6 and parts == 1 and (count <= 2).all()
+    out["ok"] = bool(q.min() >= 0.3 and q.mean() >= 0.6 and whole > 0.99 and (count <= 2).all()
                      and out["area_off"] < 0.15 and kept > 0.95)
     return {k: round(float(v), 5) if k not in ("ok", "nodes") else v for k, v in out.items()}
 

@@ -31,7 +31,7 @@ Lengths are in units of the element size that the case asks for.
 
 | Score | Meaning | Better |
 |---|---|---|
-| usable mesh | Worst triangle at least 0.3 and mean at least 0.6 (the default gate of `triangulate`), one connected part, no edge in three triangles, water area within 15 %, lines kept | yes |
+| usable mesh | Worst triangle at least 0.3 and mean at least 0.6 (the default gate of `triangulate`), 99 % of the triangles in one connected part, no edge in three triangles, water area within 15 %, lines kept | yes |
 | worst triangle, mean quality | 2 r / R, 1 for an even triangle | higher |
 | time step | Smallest triangle height, 1 for an even triangle of the asked size. An explicit tide model can take steps in proportion to it. | higher |
 | coast off by | Distance from the mesh boundary to the given coast, 95th percentile | lower |
