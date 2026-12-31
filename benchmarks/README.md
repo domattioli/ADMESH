@@ -5,6 +5,7 @@ Run every command from the repository root, after `pip install -e ".[dev]"`.
 | Command | What it times |
 |---|---|
 | `python benchmarks/bench_speed.py` | `triangulate()` on WNAT and ENPAC with NumPy, C++ and Numba; writes `benchmarks/results/speed.json` |
+| `python benchmarks/evals/run.py` | a fixed set of meshes, scored for quality, speed and memory and compared with the last run; see [evals](evals/README.md) |
 | `python benchmarks/bench_enpac.py` | the large-domain standard, see below |
 | `python benchmarks/bench_wnat.py` | the smaller WNAT-Onur domain |
 | `python scripts/bench_pipeline.py --runs 1 --fixtures square,lshape` | the time per stage; `--json PATH` saves the record |
