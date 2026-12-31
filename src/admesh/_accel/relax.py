@@ -694,10 +694,12 @@ def relax(free, pinned, segments, inside, size, *, lines=None, slides=None, tol=
         h[:-4] = size(p[:-4].copy())  # not asked for the points far out
     else:
         h *= np.sqrt(np.abs(np.median(_areas(p, t))) * 4.0 / np.sqrt(3.0))
+    # Strong moves first. Later ever larger moves count as none: most of the last sweeps
+    # would only pass small changes around. With a size field, nodes have further to go.
+    grow, begin = (1.2, 4) if size is None else (1.1, 15)
     for r in range(sweeps):
-        # Strong moves first. Later ever larger moves count as none: most of the last
-        # sweeps would only pass small changes around.
-        moved = _sweep(p, t, nb, held, one, fixed, awake, h, max(tol, min(tol * 1.2 ** (r - 4), 0.05)), max(0.4, 0.6 - 0.02 * r))
+        least = min(max(tol, tol * grow ** (r - begin)), max(tol, 0.05))
+        moved = _sweep(p, t, nb, held, one, fixed, awake, h, least, max(0.4, 0.6 - 0.02 * r))
         if on_sweep is not None:
             on_sweep(r, p[:-4].copy(), t.copy())  # without the points far out
         if moved < rest * count:

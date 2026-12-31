@@ -79,7 +79,7 @@ def test_cost_guard_falls_back(monkeypatch):
                         raising=True)
     with pytest.warns(UserWarning, match="too large for automatic channel"):
         try:
-            admesh.triangulate(big, h_max=0.25, boundary="fixed",
+            admesh.triangulate(big, h_max=0.25, boundary="fixed", solver="classic",
                                quality_gate=(0, 0), channel_refine=True)
         except Exception as e:  # downstream steps may reject the stub mesh
             assert not isinstance(e, AssertionError)
